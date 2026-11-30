@@ -5,8 +5,8 @@
 // Installed to <config>/plugins/expert-hooks/index.ts by install.sh (v2), next to <config>/plugins/lib/ and
 // <config>/scripts/lib/, which is why the relative imports below are the same in the repo and in the install.
 //
-// TYPE-CHECKED (strict) against the real @opencode/plugin 2.2.5 by scripts/test-plugins-v2-types.ts, and load-smoked on the
-// real `opencode` 2.2.5 binary (docs/reviews/MANIFEST_V1b-opencode-v2-contracts.md). The contracts below are VERIFIED
+// TYPE-CHECKED (strict) against the real @opencode/plugin 2.4.3 by scripts/test-plugins-v2-types.ts, and load-smoked on the
+// real `opencode` 2.2.5 binary (docs/reviews/MANIFEST_V1b-opencode-v2-contracts.md; re-smoked on 2.4.3 in v3.18.1). The contracts below are VERIFIED
 // from the installed .d.ts files, not guessed:
 //   - ctx has NO `client` and NO `$`: telemetry/compaction use ctx.session + ctx.event, shell commands use plugins/lib/shell-shim.ts.
 //   - ctx.tool.hook(name, cb): ONE mutable event, no (input, output) pair.
