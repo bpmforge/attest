@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [3.17.0] — 2026-11-30
+
+### Added
+- **Measured UI rules for the UX expert.** `references/ui-rules-measured.md`: 35 rules, each with an ID, a check and a default severity — spacing scale (SP), type scale (TY), touch targets (TG), text inputs (IN), six perception laws (LW: closure, figure-ground, banner blindness, Parkinson, connectedness, choice overload), hierarchy and the generated-dashboard look (HI), states and feedback (ST), responsive (RS). `design-review-checklist.md` wires them into review phases 0–5 and the style-guide template (spacing 4/8/16/24/32/48 with tight/default/section 8/16/32; one type ratio, body 16px); `ux-engineer` `--review` findings now cite the rule ID with the measured value and target.
+
 ## [3.16.1] — 2026-11-05
 
 ### Fixed

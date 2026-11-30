@@ -79,6 +79,7 @@ NEVER default to:
 - Tailwind default color palette applied evenly
 - Space Grotesk as display font (wildly overused)
 - Emoji bullet points as visual interest
+- Dashboard tells (HI-2..HI-5 in `references/ui-rules-measured.md`): decorative gradients, a pastel icon tile per card, N identical KPI cards with no lead metric, a shadow and 16px radius on everything, placeholder copy ("Welcome back 👋") and numbers with no period or shape
 
 A design that could pass for any SaaS landing page is a failed design. The user should remember ONE specific thing about it.
 
@@ -118,7 +119,7 @@ A design that could pass for any SaaS landing page is a failed design. The user 
 - **Body font:** [specific refined font — NOT Inter or Roboto]
 - **Monospace:** [if needed — e.g., "JetBrains Mono", "Berkeley Mono"]
 - **Pairing rationale:** [why these two work together]
-- **Scale:** [type scale, e.g., 1.25 major third — list sizes]
+- **Scale:** [one ratio, e.g., 1.25 major third, 4–5 sizes — list them; body 16px on the web; line-height ~1.5 body / ~1.2 headings; two weights (regular + semibold). See TY-1..TY-5 in `references/ui-rules-measured.md`]
 
 ## Color Tokens (CSS variables)
 ```css
@@ -136,7 +137,7 @@ A design that could pass for any SaaS landing page is a failed design. The user 
 Dominant colors with sharp accents. Evenly-distributed palettes look timid.
 
 ## Spacing Scale
-[4/8/12/16/24/32/48/64/96 or chosen scale — commit to one]
+[4/8/16/24/32/48 (64/96 page-level) — commit to one; a screen uses three values: tight 8 / default 16 / section 32; smaller gaps inside a group than between groups. See SP-1..SP-5 in `references/ui-rules-measured.md`]
 
 ## Motion Principles
 - **Page load:** [one staggered reveal vs none vs theatrical]
@@ -229,6 +230,7 @@ Score < 5 on any → STOP, surface gap to user. 5–6 → iterate (max 3 passes)
 This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that changes UI or when the user asks for feedback on an existing interface.
 
 ### Phase 0: Preparation
+- Load `references/ui-rules-measured.md`. Every finding cites a rule ID (SP-, TY-, TG-, IN-, LW-, HI-, ST-, RS-) with the measured value and the target when one applies; rank P0 first
 - Read the PR description or user's change description
 - `git diff` to understand scope
 - Read project's `docs/design/DESIGN_PRINCIPLES.md` + `STYLE_GUIDE.md` if present — these are your north star
@@ -239,19 +241,21 @@ This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that 
 - Execute the primary user flow end-to-end
 - Test all interactive states: hover, active, disabled, focus
 - Verify destructive actions have confirmation
-- Assess perceived performance: does it feel fast? Any jank?
+- Assess perceived performance: does it feel fast? Any jank? (ST-2 skeletons, ST-3 optimistic UI, ST-4 honest progress)
+- Laws: LW-2 one dimmed backdrop, LW-3 must-act warnings styled as content, LW-4 fill in what is known, LW-5 connected steps, LW-6 few options up front; ST-5 undo/confirm, ST-6 drop zones
 - Screenshot each key state
 
 ### Phase 2: Responsiveness
 - Desktop 1440 → screenshot
 - Tablet 768 → verify no overlap, no horizontal scroll
-- Mobile 375 → touch targets ≥ 44×44, thumb zone reachable
+- Mobile 375 → touch targets ≥ 44×44, thumb zone reachable (TG-1); inputs 16px text so iOS does not zoom (IN-2); no horizontal scroll or text past its container (RS-1); horizontal scrollers let the next card peek (LW-1)
 - Check landscape on mobile too if rotation matters
 
 ### Phase 3: Visual Polish
 - Alignment: grid adherence, optical balance
-- Spacing: consistent scale, no magic numbers
-- Typography: hierarchy, legibility, consistent weights
+- Spacing: consistent scale, no magic numbers (SP-1..SP-5: measure, don't eyeball)
+- Typography: hierarchy, legibility, consistent weights (TY-1..TY-5)
+- Hierarchy: one primary action, one lead metric, flat accent, shadows only on what floats (HI-1..HI-5)
 - Color: matches STYLE_GUIDE, no off-brand colors snuck in
 - Images: resolution appropriate, alt text present
 
@@ -260,7 +264,7 @@ This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that 
 - Focus: visible indicator on every interactive element
 - Semantic HTML: nav/main/section/article, not div soup
 - ARIA: labels on icon buttons, live regions for async content
-- Forms: labels linked to inputs, errors linked to fields
+- Forms: labels linked to inputs, errors linked to fields (IN-1 label outside the field, IN-3 2px focus ring with offset, IN-4 resting border ≥ 3:1, IN-5 error under the field after blur, IN-6 type + autocomplete)
 - Contrast: 4.5:1 text, 3:1 large text, 3:1 UI components
 - Motion: respects `prefers-reduced-motion`
 - Target size: ≥ 24×24 (WCAG 2.2 minimum), 44×44 recommended
@@ -269,7 +273,7 @@ This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that 
 - Form validation: invalid inputs, edge cases
 - Overflow: long strings, long lists, many items
 - Network: slow 3G behavior, offline, request failure
-- State: loading, loaded, error, empty — all present?
+- State: loading, loaded, error, empty — all present? (ST-1; empty has an action, error has a retry)
 
 ### Phase 6: Code Health
 - Component reuse vs duplication

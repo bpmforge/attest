@@ -408,7 +408,7 @@ Key rules:
 
 ## Mode 2: `--review` (Design Review)
 
-Follow the 7-phase methodology in `references/design-review-checklist.md`.
+Follow the 7-phase methodology in `references/design-review-checklist.md`, measured against `references/ui-rules-measured.md`: every finding names its rule ID, the measured value and the target, ranked P0 first. Problems over prescriptions still applies to the prose; the rule ID and numbers are the evidence.
 
 ### Subtask List
 ```
