@@ -766,7 +766,7 @@ testInstallMcpNodePin(root, ok, fail);
 console.log("\n[Pass 58] Hook guards — config-protection + gateguard");
 await testHookGuards(root, ok, fail);
 
-console.log("\n[Pass 58b] OpenCode v2 plugin shells — strict types vs @opencode/plugin 2.2.5 + fake-ctx behaviour");
+console.log("\n[Pass 58b] OpenCode v2 plugin shells — strict types vs @opencode/plugin 2.4.3 + fake-ctx behaviour");
 await testPluginsV2Types(root, ok, fail);
 
 // Group K3 (ECC loop-design-check): loop skills forbid moving the goalposts.

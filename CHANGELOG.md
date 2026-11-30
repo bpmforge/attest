@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [3.18.1] — 2026-11-30
+
+### Changed
+- **Verified on OpenCode 2.4.3** (the latest release). The v2 plugin shells (`expert-hooks`, `resume-anchor`) now type-check strictly against `@opencode/plugin` 2.4.3 (devDependency pin moved from 2.2.5). A real `install.sh` into an isolated home on `opencode` 2.4.3 detected v2, installed both plugin directories, `opencode debug agents` listed the same 94 agents as on 2.3.2, and `opencode run --agent guide` loaded both plugins, got a model reply and wrote the session receipt and telemetry row. `opencode run` still takes `--auto` and has no `--dir`. No code changes were needed.
+
 ## [3.18.0] — 2026-11-30
 
 ### Added

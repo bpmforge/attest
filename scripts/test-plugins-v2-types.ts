@@ -1,7 +1,7 @@
 /**
  * test-plugins-v2-types.ts -- chapter module for scripts/test.ts (WP-V1b).
  *
- * 1. STRICT tsc over plugins-v2/** + plugins/lib/** against the REAL @opencode/plugin 2.2.5 types (plugins-v2/tsconfig.json).
+ * 1. STRICT tsc over plugins-v2/** + plugins/lib/** against the REAL @opencode/plugin 2.4.3 types (plugins-v2/tsconfig.json).
  *    Before WP-V1b the v2 shells were `ctx: any` and unchecked; every "ASSUMPTION" lived in that gap.
  * 2. Functional: the two v2 shells are driven through a fake `ctx` that has exactly the verified v2 surface (no `client`,
  *    no `$`; one-event hooks; AsyncIterable event stream; ctx.session.compact; ctx.location) and the observable effects are
@@ -35,7 +35,7 @@ export async function testPluginsV2Types(root: string, ok: Ok, fail: Fail): Prom
   // ── 1. strict type-check against the real v2 types ──────────────────────────────
   const tsc = path.join(root, "node_modules", ".bin", "tsc");
   const r = spawnSync(tsc, ["-p", path.join(root, "plugins-v2", "tsconfig.json")], { encoding: "utf8", cwd: root });
-  check("plugins-v2/** + plugins/lib/** pass `tsc --noEmit` (strict) against @opencode/plugin 2.2.5", r.status === 0, (r.stdout + r.stderr).slice(0, 1500));
+  check("plugins-v2/** + plugins/lib/** pass `tsc --noEmit` (strict) against @opencode/plugin 2.4.3", r.status === 0, (r.stdout + r.stderr).slice(0, 1500));
   const cfg = JSON.parse(fs.readFileSync(path.join(root, "plugins-v2", "tsconfig.json"), "utf8"));
   check("plugins-v2/tsconfig.json stays strict", cfg.compilerOptions.strict === true && cfg.compilerOptions.noImplicitAny !== false);
   const shells = ["plugins-v2/expert-hooks/index.ts", "plugins-v2/resume-anchor/index.ts"].map((f) => fs.readFileSync(path.join(root, f), "utf8"));
