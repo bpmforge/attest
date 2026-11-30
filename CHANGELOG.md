@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [3.18.0] — 2026-11-30
+
+### Added
+- **Measured UI rules for the UX expert.** `references/ui-rules-measured.md`: 91 rules, each with an ID, a check and a default severity — spacing (SP), type (TY), touch targets (TG), text inputs (IN), perception laws (LW: closure, figure-ground, banner blindness, Parkinson, connectedness, choice overload), further UX laws (LX), hierarchy (HI), the generated look (GL), states and feedback (ST), responsive (RS), data tables (DT), dark theme (DK), a Web Interface Guidelines cross-check (WG), features driven by AI (AI), Nielsen heuristics (NN) and checkability (CK). Sources: short UI/UX explainer videos, Anthropic's frontend-design skill, Taste Skill (MIT), Vercel's Web Interface Guidelines, lawsofux.com, Elastic UI table guidelines, Microsoft's Guidelines for Human-AI Interaction and Nielsen's usability heuristics. `design-review-checklist.md` wires them into review phases 0–5 and the style-guide template (spacing 4/8/16/24/32/48 with tight/default/section 8/16/32; one type ratio, body 16px); `ux-engineer` `--review` findings now cite the rule ID with the measured value and target, and Phase 6 asks for a headless-browser pass at 1440/1024/768/390/320 with PASS/FAIL per rule ID (CK-1).
+
 ## [3.17.0] — 2026-11-06
 
 ### Added
