@@ -230,7 +230,7 @@ Score < 5 on any → STOP, surface gap to user. 5–6 → iterate (max 3 passes)
 This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that changes UI or when the user asks for feedback on an existing interface.
 
 ### Phase 0: Preparation
-- Load `references/ui-rules-measured.md`. Every finding cites a rule ID (SP-, TY-, TG-, IN-, LW-, HI-, ST-, RS-) with the measured value and the target when one applies; rank P0 first
+- Load `references/ui-rules-measured.md`. Every finding cites a rule ID (SP-, TY-, TG-, IN-, LW-, LX-, HI-, GL-, ST-, RS-, DT-, DK-, WG-, AI-, NN-, CK-) with the measured value and the target when one applies; rank P0 first
 - Read the PR description or user's change description
 - `git diff` to understand scope
 - Read project's `docs/design/DESIGN_PRINCIPLES.md` + `STYLE_GUIDE.md` if present — these are your north star
@@ -279,6 +279,7 @@ This is the **OneRedOak-style 7-phase review**. Use it when reviewing a PR that 
 - Component reuse vs duplication
 - Design tokens used (no magic numbers)
 - Adherence to project patterns
+- Where possible, measure the rules with a headless-browser pass at 1440/1024/768/390/320 and attach PASS/FAIL per rule ID (CK-1)
 
 ### Phase 7: Content and Console
 - Grammar, tone consistency with voice guidelines
