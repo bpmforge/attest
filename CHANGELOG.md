@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.19.2] — 2026-12-14
 
 ### Fixed
 - **pnpm and yarn projects never got a dependency audit** ([#21](https://github.com/bpmforge/attest/issues/21)). `scripts/scan/collect.sh` always ran `npm audit`, which only reads `package-lock.json`, so every pnpm/yarn project reported `deps=ERROR` (ENOLOCK). The audit now follows the lockfile: `pnpm-lock.yaml` → `pnpm audit`, `yarn.lock` → `yarn audit` (classic) or `yarn npm audit` (Berry, detected by `__metadata:`), `package-lock.json` → `npm audit` as before. When that package manager is not installed, `osv-scanner` reads the lockfile instead; with neither, `deps` stays `ERROR` with the reason. Findings keep npm's per-package shape (`name`, `severity`, `range`, `via`) plus `deps.tool`. Verified against real pnpm 10.28, yarn 1.22 and yarn 4.5.
