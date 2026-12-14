@@ -100,6 +100,7 @@ import {
 } from "./test-gate-output-contract.ts";
 import { testConductorSuite } from "./test-conductor-suite.ts";
 import { testCollectIncremental } from "./test-collect-incremental.ts";
+import { testRuleYaml } from "./test-rule-yaml.ts";
 import { testTestImpact } from "./test-test-impact.ts";
 import { testIntegrationReview } from "./test-integration-review.ts";
 import { testLocalOnlyGit } from "./test-local-only-git.ts";
@@ -813,6 +814,10 @@ testConductorSuite(root, ok, fail);
 // WP-A1 — collect.sh ledger + incremental (auto/diff) merge, tmp git fixtures with tool stubs.
 console.log("\n[Pass 54] collect.sh incremental scan ledger");
 await testCollectIncremental(root, ok, fail);
+
+// Bundled SAST rule files parse and have the engine's rule shape (three shipped invalid before v3.19.0).
+console.log("\n[Pass 68] Bundled SAST rule files are valid");
+testRuleYaml(root, ok, fail);
 
 // WP-A5 — integration-review watermark + delta re-review, release refuses Scope: delta.
 console.log("\n[Pass 55] integration review watermark and delta scope");

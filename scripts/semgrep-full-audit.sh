@@ -189,9 +189,9 @@ probe_registry_pack() {
   local tmpdir
   tmpdir=$(mktemp -d)
   echo "// probe" > "$tmpdir/probe.js"
+  local rc=0
   "$ENGINE" scan --config "$config" ${METRICS[@]+"${METRICS[@]}"} --json -o /dev/null "$tmpdir" \
-    2>/dev/null
-  local rc=$?
+    2>/dev/null || rc=$?
   rm -rf "$tmpdir"
   # 0 = no findings, 1 = findings, 2 = findings+errors — all mean "pack loaded OK"
   # 7 = config error (404, YAML parse failure) — pack is unusable
@@ -242,12 +242,14 @@ add_registry_pack() {
 add_community_dir() {
   local label="$1"
   local dir="$2"
-  [ -d "$dir" ] || return 0   # dir doesn't exist — silent skip
+  [ -e "$dir" ] || return 0   # dir/file doesn't exist — silent skip
   local tmpdir
   tmpdir=$(mktemp -d)
   echo "// probe" > "$tmpdir/probe.js"
-  "$ENGINE" scan --config "$dir" ${METRICS[@]+"${METRICS[@]}"} --json -o /dev/null "$tmpdir" 2>/dev/null
-  local rc=$?
+  # `|| rc=$?`, not `; rc=$?`: under set -e a bare non-zero probe (exit 7 on a broken rule
+  # file) killed the whole script here, silently, instead of skipping the source.
+  local rc=0
+  "$ENGINE" scan --config "$dir" ${METRICS[@]+"${METRICS[@]}"} --json -o /dev/null "$tmpdir" 2>/dev/null || rc=$?
   rm -rf "$tmpdir"
   if [ "$rc" -eq 7 ]; then
     echo "  ⚠️  Community dir '$label' entirely broken (exit 7, YAML parse failure) — skipping"
@@ -344,7 +346,7 @@ if [ -f "$PROJECT_ROOT/build.gradle.kts" ] || \
   add_registry_pack "p/kotlin"
   LANGS+=(kotlin)
   # If Java wasn't already detected, Kotlin projects often have Java too
-  if ! printf '%s\n' "${LANGS[@]}" | grep -q '^java$'; then
+  if ! printf '%s\n' ${LANGS[@]+"${LANGS[@]}"} | grep -q '^java$'; then
     add_registry_pack "p/java"
     LANGS+=(java)
   fi
@@ -478,7 +480,7 @@ if [ "$MODE" = "deep" ]; then
   # .NET / C# frameworks (ASP.NET, Blazor, etc.)
   # Semgrep's p/csharp covers most .NET patterns; framework-specific packs
   # are added here if they exist in the registry.
-  if printf '%s\n' "${LANGS[@]}" 2>/dev/null | grep -q '^csharp$'; then
+  if printf '%s\n' ${LANGS[@]+"${LANGS[@]}"} | grep -q '^csharp$'; then
     # Check for ASP.NET (web framework) markers
     if find "$PROJECT_ROOT" -maxdepth 3 -name 'Startup.cs' -o -name 'Program.cs' -print -quit 2>/dev/null | grep -q .; then
       # p/csharp already loaded; ASP.NET-specific packs would go here if registry adds them
@@ -662,8 +664,11 @@ if [ -d "$CUSTOM_RULES_DIR" ]; then
       ruby)    custom_file="$CUSTOM_RULES_DIR/ruby-security.yml" ;;
     esac
     if [ -n "$custom_file" ] && [ -f "$custom_file" ]; then
-      CONFIGS+=(--config "$custom_file")
-      CUSTOM_RULES_LOADED=$((CUSTOM_RULES_LOADED + 1))
+      # Probe it like any other rule source: one invalid bundled file (exit 7) used to fail the
+      # whole audit at scan time; now it is skipped and named in the "Skipped" list.
+      before=${#CONFIGS[@]}
+      add_community_dir "custom/$(basename "$custom_file")" "$custom_file"
+      [ ${#CONFIGS[@]} -gt "$before" ] && CUSTOM_RULES_LOADED=$((CUSTOM_RULES_LOADED + 1))
     fi
   done
 fi
@@ -764,14 +769,23 @@ echo ""
 # Run semgrep — all probed configs are known to work, no || true needed.
 # If semgrep returns exit 1 (findings exist) or 0 (no findings), both are fine.
 # Exit 7 (config error) should not happen here since configs were pre-probed.
-"$ENGINE" scan "${CONFIGS[@]}" "${FLAGS[@]}" ${SCAN_TARGETS[@]+"${SCAN_TARGETS[@]}"} 2>&1 | tee "$LOG_OUT"
+# set +e around the scan: under `set -e -o pipefail` a non-zero scan (7, or anything unexpected)
+# exited the script right here, so none of the error branches below ever printed.
+set +e
+"$ENGINE" scan ${CONFIGS[@]+"${CONFIGS[@]}"} "${FLAGS[@]}" ${SCAN_TARGETS[@]+"${SCAN_TARGETS[@]}"} 2>&1 | tee "$LOG_OUT"
 EXIT_CODE=${PIPESTATUS[0]}
+set -e
 
 echo ""
 if [ "$EXIT_CODE" -eq 0 ] || [ "$EXIT_CODE" -eq 1 ]; then
   # 0 = clean, 1 = findings found — both are normal exits for semgrep
   ok_count=$(jq '.results | length' "$JSON_OUT" 2>/dev/null || echo "?")
+  err_count=$(jq '.errors | length' "$JSON_OUT" 2>/dev/null || echo "?")
   echo "✓ Scan complete — $ok_count findings"
+  if [ "$err_count" != "0" ]; then
+    echo "⚠️  $err_count engine error(s) recorded in $JSON_OUT (.errors) — some rules or files were NOT scanned;"
+    echo "   report them as coverage gaps, not as a clean result."
+  fi
   echo ""
   echo "Next steps:"
   echo "  1. Generate report skeleton:"
