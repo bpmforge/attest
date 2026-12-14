@@ -46,6 +46,9 @@
 #             Cargo.lock, go.sum, requirements*.txt; manifests if no lockfile) is
 #             unchanged AND the ledger's deps.audited_on equals today's UTC date, so
 #             an unchanged lockfile is re-audited at most once per day (new advisories).
+#             JS audit tool follows the lockfile: package-lock -> npm audit, pnpm-lock ->
+#             pnpm audit, yarn.lock -> yarn audit (classic) / yarn npm audit (berry);
+#             osv-scanner when that manager is missing, else deps=ERROR.
 #   deadcode / dup  whole-tree properties: skipped as "cached" only when
 #             `git rev-parse HEAD^{tree}` equals the ledger AND the working tree is
 #             clean; otherwise run in full.
@@ -374,9 +377,37 @@ fi
 # ---- dependency audit (stack-detected; same commands validate-deps.sh uses) ----
 if want deps && ! cache_hit deps "$DEPS_KEY" "$TV_deps"; then
   if   [[ -f package.json ]]; then
+    # The audit tool follows the lockfile (#21): npm audit only reads package-lock.json, so a
+    # pnpm/yarn project got ENOLOCK every run. When the matching package manager is missing,
+    # osv-scanner (if installed) reads all three lockfile formats. A tool that cannot run is an
+    # error, never "0 vulnerabilities". All tools are normalised to npm's per-package shape.
+    SEVJ='def rank: {"info":0,"low":1,"moderate":2,"high":3,"critical":4}[.] // 0;'
+    npm_like() { # tool  — npm-v6/pnpm advisories JSON in deps.raw
+      jq --arg t "$1" "$SEVJ"'{status:"ok",tool:$t,
+          summary:(.metadata.vulnerabilities//{}),
+          findings:([(.advisories//{})[]?] | group_by(.module_name) | map({name:.[0].module_name,
+            severity:(map(.severity) | max_by(rank)), range:(map(.vulnerable_versions) | unique | join(" || ")),
+            fixAvailable:(all(.patched_versions != "<0.0.0")), via:(map(.title) | unique)}))}' \
+        "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || jq -n --arg t "$1" '{status:"error",tool:$t,error:"could not parse audit output",findings:[]}' > "$TMP/deps.json"
+    }
+    deps_err() { jq -n --arg t "$1" --arg e "$2" '{status:"error",tool:$t,error:$e,findings:[]}' > "$TMP/deps.json"; }
+    run_osv() { # lockfile
+      local v rc=0
+      v="$(osv-scanner --version 2>/dev/null | sed -n 's/.*version: *\([0-9][0-9]*\).*/\1/p' | head -1)"
+      if [[ "${v:-1}" -ge 2 ]]; then timeout 600 osv-scanner scan source --lockfile="$1" --format json > "$TMP/deps.raw" 2> "$TMP/deps.err" || rc=$?
+      else timeout 600 osv-scanner --lockfile="$1" --format json > "$TMP/deps.raw" 2> "$TMP/deps.err" || rc=$?; fi
+      # osv-scanner: 0 = clean, 1 = vulnerabilities found; anything else (127 general, 128 no packages) failed.
+      if [[ $rc -le 1 ]] && jq -e '.results' "$TMP/deps.raw" >/dev/null 2>&1; then
+        jq "$SEVJ"'{status:"ok",tool:"osv-scanner",
+            findings:[.results[]?.packages[]? | select((.vulnerabilities//[])|length>0) | {name:.package.name, version:.package.version,
+              severity:([.groups[]?.max_severity // empty | tonumber? // empty] | max // null), via:[.vulnerabilities[] | (.summary // .id)],
+              ids:[.vulnerabilities[].id]}]}' "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || deps_err osv-scanner "could not parse osv-scanner output"
+      else deps_err osv-scanner "osv-scanner exited $rc: $(tail -c 600 "$TMP/deps.err")"; fi
+    }
+    if [[ -f package-lock.json || -f npm-shrinkwrap.json || ( ! -f pnpm-lock.yaml && ! -f yarn.lock ) ]]; then
     timeout 600 npm audit --audit-level=high --json > "$TMP/deps.raw" 2>/dev/null || true
-    # npm reports its own failures (ENOLOCK with no package-lock.json — e.g. yarn/pnpm projects —,
-    # registry/network errors) as {"error":{...}} JSON; that is an error, never "0 vulnerabilities".
+    # npm reports its own failures (ENOLOCK with no lockfile, registry/network errors) as
+    # {"error":{...}} JSON; that is an error, never "0 vulnerabilities".
     if jq -e 'type=="object" and has("error")' "$TMP/deps.raw" >/dev/null 2>&1; then
       jq '{status:"error",tool:"npm-audit",error:("\(.error.code // "npm-error"): \(.error.summary // "npm audit failed")"),findings:[]}' "$TMP/deps.raw" > "$TMP/deps.json"
     else
@@ -384,6 +415,39 @@ if want deps && ! cache_hit deps "$DEPS_KEY" "$TV_deps"; then
          summary:(.metadata.vulnerabilities//{}),
          findings:[(.vulnerabilities//{})[]? | {name:.name, severity:.severity, range:.range, fixAvailable:(.fixAvailable!=false), via:[.via[]? | (if type=="object" then .title else . end)]}]}' \
       "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || jq -n '{status:"error",tool:"npm-audit",findings:[]}' > "$TMP/deps.json"
+    fi
+    elif [[ -f pnpm-lock.yaml ]]; then
+      if command -v pnpm >/dev/null 2>&1; then
+        # pnpm audit exits 1 when it finds vulnerabilities; judge by the JSON, not the exit code.
+        rc=0; timeout 600 pnpm audit --json > "$TMP/deps.raw" 2> "$TMP/deps.err" || rc=$?
+        if jq -e 'type=="object" and has("advisories")' "$TMP/deps.raw" >/dev/null 2>&1; then npm_like pnpm-audit
+        else deps_err pnpm-audit "pnpm audit exited $rc without a report: $(tail -c 600 "$TMP/deps.err") $(head -c 300 "$TMP/deps.raw")"; fi
+      elif command -v osv-scanner >/dev/null 2>&1; then run_osv pnpm-lock.yaml
+      else deps_err pnpm-audit "pnpm-lock.yaml found but neither pnpm nor osv-scanner is installed"; fi
+    else # yarn.lock
+      if command -v yarn >/dev/null 2>&1 && grep -q '^__metadata:' yarn.lock; then
+        # Yarn Berry (2+): one NDJSON advisory per line; exit 1 = findings; clean = exit 0, no output.
+        rc=0; timeout 600 yarn npm audit --all --recursive --json > "$TMP/deps.raw" 2> "$TMP/deps.err" || rc=$?
+        if [[ $rc -le 1 ]] && { [[ ! -s "$TMP/deps.raw" && $rc -eq 0 ]] || jq -se 'length>0 and all(.[]; has("children"))' "$TMP/deps.raw" >/dev/null 2>&1; }; then
+          jq -s "$SEVJ"'{status:"ok",tool:"yarn-npm-audit",
+              findings:(group_by(.value) | map({name:.[0].value, severity:(map(.children.Severity) | max_by(rank)),
+                range:(map(.children["Vulnerable Versions"]) | unique | join(" || ")), via:(map(.children.Issue) | unique)}))}' \
+            "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || deps_err yarn-npm-audit "could not parse yarn npm audit output"
+        else deps_err yarn-npm-audit "yarn npm audit exited $rc: $(tail -c 600 "$TMP/deps.err") $(head -c 300 "$TMP/deps.raw")"; fi
+      elif command -v yarn >/dev/null 2>&1; then
+        # Yarn classic (1.x): NDJSON with auditAdvisory lines and one auditSummary; the exit code is a
+        # severity bitmask, so only a missing auditSummary means the audit did not run.
+        rc=0; timeout 600 yarn audit --json > "$TMP/deps.raw" 2> "$TMP/deps.err" || rc=$?
+        if jq -se 'any(.[]; .type=="auditSummary")' "$TMP/deps.raw" >/dev/null 2>&1; then
+          jq -s "$SEVJ"'{status:"ok",tool:"yarn-audit",
+              summary:(map(select(.type=="auditSummary"))[0].data.vulnerabilities // {}),
+              findings:([.[] | select(.type=="auditAdvisory") | .data.advisory] | unique_by(.id) | group_by(.module_name) | map({name:.[0].module_name,
+                severity:(map(.severity) | max_by(rank)), range:(map(.vulnerable_versions) | unique | join(" || ")),
+                fixAvailable:(all(.patched_versions != "<0.0.0")), via:(map(.title) | unique)}))}' \
+            "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || deps_err yarn-audit "could not parse yarn audit output"
+        else deps_err yarn-audit "yarn audit exited $rc without a summary: $(tail -c 600 "$TMP/deps.err")"; fi
+      elif command -v osv-scanner >/dev/null 2>&1; then run_osv yarn.lock
+      else deps_err yarn-audit "yarn.lock found but neither yarn nor osv-scanner is installed"; fi
     fi
   elif [[ -f pyproject.toml || -f requirements.txt ]]; then
     if command -v pip-audit >/dev/null 2>&1; then
