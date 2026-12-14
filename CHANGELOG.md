@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.19.0] — 2026-12-14
 
 ### Added
 - **`js-custom.xss.html-string-attribute-interpolation` rule** ([#13](https://github.com/bpmforge/attest/issues/13)) in `.semgrep/custom-rules/javascript-security.yml`: flags `${...}` inside a quoted HTML attribute in a template string (HTML handed to a library that inserts it, e.g. diagram label callbacks), skipping known escapers/coercions. `confidence: LOW` — a candidate finder.
@@ -13,6 +13,18 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - **Bundled custom rules were invalid YAML.** `.semgrep/custom-rules/javascript-security.yml`, `go-security.yml` and `ruby-security.yml` had unquoted patterns containing `: ` (e.g. `{shell: true, ...}`), so loading them failed with "invalid configuration file" and the whole `semgrep-full-audit.sh` run errored for JS, Go and Ruby projects. Those patterns are now quoted; every file in `.semgrep/custom-rules/` loads cleanly in Opengrep 1.25.0.
 - **`RULEPACKS_DIR` was hashed but never scanned** (#13). `collect.sh` now adds `--config "$RULEPACKS_DIR"` (resolved against the caller's cwd) alongside `auto` and `.semgrep/`, records the sources in `semgrep.rule_sources`, and sets `semgrep.coverage_warning` with a stderr WARNING when only registry rules are available.
 - **A scanner error looked like a clean scan** (#13). The `collect.sh` totals line prints `ERROR` (and `skipped`) instead of `0`, marks `semgrep=N(registry-only)`, and adds a `DEGRADED:` token. `integration-review.mjs` logs `integration.scan.degraded`, tells each auditor that coverage is degraded and must be reported as an explicit gap, and writes a "Scanner coverage" line into the integration summary.
+- **Complexity scan never produced results** ([#17](https://github.com/bpmforge/attest/pull/17)). `lizard -w` exits 1 when it prints warnings and the output `grep` exits 1 when there are none, so under `pipefail` `collect.sh` recorded complexity as `error` with no findings on every run. Judged by lizard's own exit code now.
+- **Python dead-code findings were discarded** (#17). `vulture` exits 3 when it finds dead code, which turned every real finding into `error`. Lines are parsed with `jq`, not hand-built JSON.
+- **`npm audit` failures read as "0 vulnerabilities"** (#17). Without a `package-lock.json` (yarn/pnpm projects) or on a registry error, npm prints `{"error":…}`; `collect.sh` recorded it as `ok`. Now `deps=ERROR` with the npm code.
+- **`collect.sh` ignored `SAST_ENGINE`** (#17), which `semgrep-full-audit.sh` and the SAST tools honour. A forced engine that is missing is reported as skipped, never silently swapped.
+- **`semgrep-rule` broke every pattern with metavariables** ([#18](https://github.com/bpmforge/attest/pull/18)). The pattern went through a shell in double quotes, so `$X` was expanded to nothing (and a pattern could run shell commands). Both `semgrep-rule` and `semgrep-scan` now run the engine as argv; `semgrep-scan` splits its command without expansion, refuses shell syntax, runs only semgrep/opengrep, drops `--metrics` for Opengrep, and no longer calls an empty run "Scan complete". Reference examples mark `--metrics=off` as Semgrep-only.
+- **`semgrep-full-audit.sh` failed silently** ([#19](https://github.com/bpmforge/attest/pull/19)). Under `set -e`/`pipefail` a failed scan exited before the error handler printed anything, and a broken rule source killed the run during probing instead of being skipped. Bundled custom rules are now probed like every other source, engine `.errors` in the results are reported as partial coverage, and the `LANGS` expansions are safe on bash 3.2 when empty.
+
+### Tests
+- Pass 54 gains Opengrep/`RULEPACKS_DIR`/degraded-coverage and scanner exit-code checks; new **Pass 67** (SAST tools run without a shell) and **Pass 68** (every `.semgrep/` rule file parses and has the engine's rule shape).
+
+### Notes
+- `collect.sh` still always includes `--config auto`, which needs network access to semgrep.dev and uses license-restricted registry rules; when it is unreachable the SAST section is now reported as `ERROR` rather than clean. Making it opt-in (like `semgrep-full-audit.sh --dev-registry`) is a candidate follow-up.
 
 ## [3.18.1] — 2026-11-30
 
