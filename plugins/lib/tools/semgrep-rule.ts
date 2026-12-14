@@ -30,18 +30,18 @@ const def = {
     if (!engine) {
       return "No SAST engine found. Install Opengrep (preferred): see references/semgrep-guide.md.";
     }
-    let cmd = `${engine} -e "${args.expression}" --lang=${args.language}`;
-
+    // argv, never a shell string: a shell would expand the pattern's $METAVARS ("$X" -> "") and
+    // run anything a pattern smuggled in ("; rm …", `…`, $(…)).
+    const argv = ["-e", String(args.expression), `--lang=${args.language ?? "go"}`];
     if (args.paths) {
-      const paths = args.paths.split(",").map((p: string) => p.trim());
-      cmd = `${cmd} ${paths.join(" ")}`;
+      argv.push(...String(args.paths).split(",").map((p: string) => p.trim()).filter(Boolean));
     }
 
     return new Promise<string>((resolve, reject) => {
       const { spawn } = require("child_process");
-      const proc = spawn(cmd, {
+      const proc = spawn(engine, argv, {
         cwd: context.directory,
-        shell: true,
+        shell: false,
       });
 
       let output = "";
@@ -57,8 +57,8 @@ const def = {
 
       const timer = setTimeout(() => {
         proc.kill("SIGTERM");
-        reject(new Error(`Command timed out after ${args.timeout}s`));
-      }, args.timeout * 1000);
+        reject(new Error(`Command timed out after ${args.timeout ?? 60}s`));
+      }, (args.timeout ?? 60) * 1000);
 
       proc.on("close", (code: number | null) => {
         clearTimeout(timer);

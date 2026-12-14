@@ -22,24 +22,57 @@ function resolveEngine(): "opengrep" | "semgrep" | null {
   return null;
 }
 
+// Split a command string into argv the way a shell would for plain words and quotes, but with NO
+// expansion: $VARS, globs, ~ stay literal (SAST patterns and configs are full of `$`). Shell control
+// syntax is refused rather than run — this tool executes argv, never a shell.
+function splitCommand(raw: string): { argv: string[] } | { error: string } {
+  const argv: string[] = [];
+  let cur = "", inWord = false, quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === "\\" && quote === '"' && i + 1 < raw.length && '"\\'.includes(raw[i + 1])) cur += raw[++i];
+      else cur += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; inWord = true; continue; }
+    if (c === "\\" && i + 1 < raw.length) { cur += raw[++i]; inWord = true; continue; }
+    if (/\s/.test(c)) { if (inWord) { argv.push(cur); cur = ""; inWord = false; } continue; }
+    if (";&|<>`".includes(c) || (c === "$" && raw[i + 1] === "(")) {
+      return { error: `Refusing shell syntax '${c}' in the scan command: pass one semgrep/opengrep invocation; it runs without a shell.` };
+    }
+    cur += c; inWord = true;
+  }
+  if (quote) return { error: "Unbalanced quote in the scan command." };
+  if (inWord) argv.push(cur);
+  return { argv };
+}
+
 // Rewrites a legacy `semgrep …` command to the resolved engine and, when
 // RULEPACKS_DIR is set, swaps license-restricted registry configs for our packs.
-function buildSastCommand(
-  raw: string,
-): { command: string } | { error: string } {
-  const engine = resolveEngine();
-  if (!engine)
-    return {
-      error:
-        "No SAST engine found. Install Opengrep (preferred): see references/semgrep-guide.md.",
-    };
-  let cmd = raw.replace(/^\s*semgrep\b/, engine);
-  const rulepacks = process.env.RULEPACKS_DIR;
-  if (rulepacks) {
-    cmd = cmd.replace(/--config\s+auto\b/g, `--config ${rulepacks}`);
-    cmd = cmd.replace(/--config\s+p\/[^\s]+/g, `--config ${rulepacks}`);
+// Opengrep rejects --metrics (and sends no metrics), so the flag is dropped for it.
+function buildSastArgv(
+  argv: string[],
+  engine: "opengrep" | "semgrep",
+  rulepacks = process.env.RULEPACKS_DIR,
+): string[] {
+  const out = [...argv];
+  if (out[0] === "semgrep" || out[0] === "opengrep") out[0] = engine;
+  const res: string[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i];
+    if (engine === "opengrep") {
+      if (/^--metrics=/.test(a)) continue;
+      if (a === "--metrics") { i++; continue; }
+    }
+    if (rulepacks && (a === "--config" || a === "-c") && i + 1 < out.length && (out[i + 1] === "auto" || out[i + 1].startsWith("p/"))) {
+      res.push(a, rulepacks); i++; continue;
+    }
+    if (rulepacks && /^--config=(auto|p\/.+)$/.test(a)) { res.push(`--config=${rulepacks}`); continue; }
+    res.push(a);
   }
-  return { command: cmd };
+  return res;
 }
 
 const def = {
@@ -47,34 +80,28 @@ const def = {
     "Run a SAST scan (Opengrep preferred, Semgrep fallback) on the codebase",
 
   async execute(args: any, context: any) {
-    const paths = args.paths
-      ? args.paths.split(",").map((p: string) => p.trim())
+    const paths: string[] = args.paths
+      ? String(args.paths).split(",").map((p: string) => p.trim()).filter(Boolean)
       : [context.directory];
-    const config = args.config ? `--config ${args.config}` : "";
-
-    let raw = args.command;
-    if (config) {
-      raw = `${raw} ${config}`;
+    const split = splitCommand(String(args.command ?? "semgrep scan"));
+    if ("error" in split) return split.error;
+    const engine = resolveEngine();
+    if (!engine) {
+      return "No SAST engine found. Install Opengrep (preferred): see references/semgrep-guide.md.";
     }
-
-    if (paths.length === 1) {
-      raw = `${raw} ${paths[0]}`;
-    } else {
-      // Multiple paths - need special handling
-      raw = `${raw} ${paths.join(" ")}`;
+    const raw = [...split.argv];
+    if (args.config) raw.push("--config", String(args.config));
+    raw.push(...paths);
+    const [bin, ...argv] = buildSastArgv(raw, engine);
+    if (bin !== engine) {
+      return `The scan command must start with semgrep or opengrep (got '${bin}').`;
     }
-
-    const resolved = buildSastCommand(raw);
-    if ("error" in resolved) {
-      return resolved.error;
-    }
-    const cmd = resolved.command;
 
     return new Promise<string>((resolve, reject) => {
       const { spawn } = require("child_process");
-      const proc = spawn(cmd, {
+      const proc = spawn(bin, argv, {
         cwd: context.directory,
-        shell: true,
+        shell: false,
       });
 
       let output = "";
@@ -90,14 +117,15 @@ const def = {
 
       const timer = setTimeout(() => {
         proc.kill("SIGTERM");
-        reject(new Error(`Command timed out after ${args.timeout}s`));
-      }, args.timeout * 1000);
+        reject(new Error(`Command timed out after ${args.timeout ?? 120}s`));
+      }, (args.timeout ?? 120) * 1000);
 
       proc.on("close", (code: number | null) => {
         clearTimeout(timer);
         if (code === 0 || code === 1) {
           // Semgrep returns 1 when findings found
-          resolve(output || errorOutput || "Scan complete");
+          // An exit 0/1 with nothing on stdout is not a clean scan: say so, with whatever stderr had.
+          resolve(output || (errorOutput ? `No results on stdout (exit ${code}). stderr:\n${errorOutput}` : `Scan produced no output (exit ${code}) — not evidence of a clean scan.`));
         } else {
           reject(
             new Error(`Command failed with exit code ${code}: ${errorOutput}`),

@@ -49,6 +49,12 @@ Then follow `agents/shared/cards/BOUNDED_TASK_CARD.md` (long form `BOUNDED_TASK_
 Emitting a HANDOFF is correct only if none was delivered to you. Delegating to a *different* agent is
 fine; re-issuing your own task is not.
 
+## Coverage gaps are open items (MANDATORY — every mode)
+
+In-scope code you did not read or verify, and any scanner shown as `ERROR`, `skipped`, `(registry-only)` or `DEGRADED:`, goes in an explicit **Coverage gaps** list in the verdict (area, reason, what closes it) — never as a note under a passed check. Full rule below the marker.
+
+---
+
 ## SDLC Handoff (Bounded Task Mode)
 
 **Prompt starts with `SDLC-TASK for`?** Execute task only — dispatch the specialist named in YOUR TASK and return its output. Skip all below.

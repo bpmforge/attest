@@ -100,6 +100,7 @@ import {
 } from "./test-gate-output-contract.ts";
 import { testConductorSuite } from "./test-conductor-suite.ts";
 import { testCollectIncremental } from "./test-collect-incremental.ts";
+import { testSastTools } from "./test-sast-tools.ts";
 import { testRuleYaml } from "./test-rule-yaml.ts";
 import { testTestImpact } from "./test-test-impact.ts";
 import { testIntegrationReview } from "./test-integration-review.ts";
@@ -815,6 +816,9 @@ testConductorSuite(root, ok, fail);
 console.log("\n[Pass 54] collect.sh incremental scan ledger");
 await testCollectIncremental(root, ok, fail);
 
+// semgrep-scan / semgrep-rule tool bodies: argv not shell ($METAVARS intact), no --metrics for Opengrep.
+console.log("\n[Pass 67] SAST tools run the engine without a shell");
+await testSastTools(root, ok, fail);
 // Bundled SAST rule files parse and have the engine's rule shape (three shipped invalid before v3.19.0).
 console.log("\n[Pass 68] Bundled SAST rule files are valid");
 testRuleYaml(root, ok, fail);
