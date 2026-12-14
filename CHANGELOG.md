@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.19.1] — 2026-12-14
 
 ### Fixed
 - **`js-custom.xss.html-string-attribute-interpolation` missed attributes split across template literals** ([#13](https://github.com/bpmforge/attest/issues/13), reported by the tester on 3.19.0). An attribute opened in one literal (`` `<div style="…` ``) and continued in the next one joined with `+` (`` `border:1px solid ${item.color};">` ``) now flags the risky interpolation itself (the match starts at the value via `\K`), for double- and single-quoted attributes; escaped values stay unflagged.
