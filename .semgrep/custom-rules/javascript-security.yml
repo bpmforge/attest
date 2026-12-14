@@ -5,6 +5,7 @@ rules:
   # p/javascript and p/typescript cover basic XSS, prototype pollution,
   # and some injection. This ruleset fills remaining OWASP gaps:
   #   A03: SQL injection (node-postgres, mysql2, knex raw), command injection,
+  #        XSS via values interpolated into HTML attributes in template strings,
   #        eval/Function constructor, ReDoS, NoSQL injection
   #   A05: Hardcoded secrets, insecure randomness, dangerous require()
   #   A07: JWT hardcoded secret
@@ -432,3 +433,25 @@ rules:
       owasp: ["A05:2021"]
       confidence: HIGH
       category: security
+
+  # ── HTML built as a string: values interpolated into attributes ────
+
+  - id: js-custom.xss.html-string-attribute-interpolation
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >
+      A value is interpolated into an HTML attribute inside a template
+      string. Sinks such as innerHTML are not the only risk: diagram/graph
+      label callbacks, tooltip builders and similar APIs take an HTML string
+      and insert it themselves. If the value can come from stored or user
+      data, a quote breaks out of the attribute (e.g. `red"><meta ...>`).
+      Escape it for attribute context (escapeHtml/escapeAttr), or validate
+      it against a strict allow-list (e.g. a colour regex) first.
+    pattern-regex: '\b[A-Za-z][\w:-]*\s*=\s*(?:"[^"`]*|''[^''`]*)\$\{\s*(?!(?:escapeHtml|escapeHTML|escapeAttr|escapeAttribute|htmlEscape|encodeURIComponent|encodeURI|Number|parseInt|parseFloat|Math\.\w+|sanitize\w*|DOMPurify\.sanitize)\s*\()[^}]+\}'
+    metadata:
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021"]
+      confidence: LOW
+      category: security
+      references:
+        - https://github.com/bpmforge/attest/issues/13
