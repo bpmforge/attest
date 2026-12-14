@@ -380,6 +380,52 @@ echo "./c.py:1: unused import 'os' (90% confidence)"; exit 3`);
     const se = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "se.json"), "--ledger", path.join(tmp, "se-l.json")], { SAST_ENGINE: "opengrep" }, `${stubs}${path.delimiter}${farm}`);
     check(se.out?.semgrep?.status === "skipped" && /SAST_ENGINE=opengrep/.test(se.out?.semgrep?.install ?? ""),
       "collect-incr: SAST_ENGINE=opengrep is honoured (not silently swapped for semgrep)", `${se.err} ${JSON.stringify(se.out?.semgrep)}`);
+
+    // ---- 13. dependency audit follows the lockfile (#21): pnpm / yarn classic / yarn berry / osv ----
+    const dx = path.join(tmp, "deps-stubs");
+    fs.mkdirSync(dx);
+    const ds = (n: string, body: string) => fs.writeFileSync(path.join(dx, n), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    const adv = (id: number, sev: string, title: string) => ({ id, module_name: "lodash", severity: sev, title, vulnerable_versions: "<4.17.21", patched_versions: ">=4.17.21" });
+    // Shapes captured from real pnpm 10.28 / yarn 1.22 / yarn 4.5 audits of lodash@4.17.15.
+    ds("pnpm", `echo '${JSON.stringify({ actions: [], advisories: { 1: adv(1, "high", "Command Injection in lodash"), 2: adv(2, "moderate", "ReDoS in lodash") }, muted: [], metadata: { vulnerabilities: { info: 0, low: 0, moderate: 1, high: 1, critical: 0 } } })}'; exit 1`);
+    ds("yarn", `if [[ "$1" == npm ]]; then
+  printf '%s\n' '${JSON.stringify({ value: "lodash", children: { ID: 1, Issue: "Command Injection in lodash", Severity: "high", "Vulnerable Versions": "<4.17.21" } })}' '${JSON.stringify({ value: "lodash", children: { ID: 2, Issue: "ReDoS in lodash", Severity: "moderate", "Vulnerable Versions": "<4.17.21" } })}'; exit 1
+fi
+printf '%s\n' '${JSON.stringify({ type: "auditAdvisory", data: { advisory: adv(1, "high", "Command Injection in lodash") } })}' '${JSON.stringify({ type: "auditSummary", data: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 } } })}'; exit 8`);
+    ds("osv-scanner", `if [[ "$1" == --version ]]; then echo "osv-scanner version: 2.2.4"; exit 0; fi
+echo "$*" > "${path.join(tmp, "osv-args")}"
+echo '${JSON.stringify({ results: [{ packages: [{ package: { name: "lodash", version: "4.17.15", ecosystem: "npm" }, vulnerabilities: [{ id: "GHSA-35jh-r3h4-6jhm", summary: "Command Injection in lodash" }], groups: [{ ids: ["GHSA-35jh-r3h4-6jhm"], max_severity: "7.2" }] }] }] })}'; exit 1`);
+    const dfx = path.join(tmp, "deps-fx");
+    const depsRun = (files: Record<string, string>, pth: string) => {
+      fs.rmSync(dfx, { recursive: true, force: true });
+      fs.mkdirSync(dfx, { recursive: true });
+      fs.writeFileSync(path.join(dfx, "package.json"), '{"name":"d","version":"1.0.0"}\n');
+      for (const [f, c] of Object.entries(files)) fs.writeFileSync(path.join(dfx, f), c);
+      const r = spawnSync("bash", [collect, "--root", dfx, "--only", "deps", "--full", "--out", path.join(dfx, "o.json"), "--ledger", path.join(dfx, "l.json")],
+        { env: { ...baseEnv, PATH: pth }, encoding: "utf8", timeout: 60_000 });
+      let out: any = null; try { out = JSON.parse(fs.readFileSync(path.join(dfx, "o.json"), "utf8")); } catch { /* reported */ }
+      return { deps: out?.deps, err: r.stderr || "" };
+    };
+    const withStubs = `${dx}${path.delimiter}${farm}`;
+    const pn = depsRun({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }, withStubs);
+    check(pn.deps?.status === "ok" && pn.deps?.tool === "pnpm-audit" && pn.deps?.findings?.length === 1 && pn.deps?.findings?.[0]?.severity === "high" && pn.deps?.findings?.[0]?.via?.length === 2 && pn.deps?.summary?.high === 1,
+      "collect-incr: pnpm-lock.yaml -> pnpm audit (exit 1 = findings), grouped per package", `${pn.err} ${JSON.stringify(pn.deps)}`);
+    const y1 = depsRun({ "yarn.lock": "# yarn lockfile v1\n" }, withStubs);
+    check(y1.deps?.status === "ok" && y1.deps?.tool === "yarn-audit" && y1.deps?.findings?.[0]?.name === "lodash" && y1.deps?.summary?.high === 1,
+      "collect-incr: yarn.lock (classic) -> yarn audit (severity-bitmask exit) is ok", `${y1.err} ${JSON.stringify(y1.deps)}`);
+    const yb = depsRun({ "yarn.lock": "# generated\n\n__metadata:\n  version: 8\n" }, withStubs);
+    check(yb.deps?.status === "ok" && yb.deps?.tool === "yarn-npm-audit" && yb.deps?.findings?.length === 1 && yb.deps?.findings?.[0]?.severity === "high",
+      "collect-incr: yarn.lock (berry, __metadata) -> yarn npm audit NDJSON", `${yb.err} ${JSON.stringify(yb.deps)}`);
+    const osvOnly = path.join(tmp, "osv-only");
+    fs.mkdirSync(osvOnly);
+    fs.copyFileSync(path.join(dx, "osv-scanner"), path.join(osvOnly, "osv-scanner"));
+    const ov = depsRun({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }, `${osvOnly}${path.delimiter}${farm}`);
+    check(ov.deps?.status === "ok" && ov.deps?.tool === "osv-scanner" && ov.deps?.findings?.[0]?.ids?.[0] === "GHSA-35jh-r3h4-6jhm" && ov.deps?.findings?.[0]?.severity === 7.2
+      && /scan source --lockfile=pnpm-lock.yaml --format json/.test(fs.readFileSync(path.join(tmp, "osv-args"), "utf8")),
+      "collect-incr: no pnpm on PATH -> osv-scanner reads the lockfile", `${ov.err} ${JSON.stringify(ov.deps)}`);
+    const none = depsRun({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }, farm);
+    check(none.deps?.status === "error" && /neither pnpm nor osv-scanner/.test(none.deps?.error ?? "") && /deps=ERROR/.test(none.err),
+      "collect-incr: pnpm lockfile with no pnpm and no osv-scanner is an error, not clean", `${none.err} ${JSON.stringify(none.deps)}`);
   } catch (e) {
     fail("collect-incr: test crashed", String((e as Error).message ?? e));
   } finally {
