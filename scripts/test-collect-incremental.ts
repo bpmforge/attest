@@ -337,6 +337,39 @@ echo "boom" >&2; exit 2
     const oe = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "og-err.json"), "--ledger", path.join(tmp, "og-err-ledger.json")], { RULEPACKS_DIR: packs }, ogPath);
     check(oe.out?.semgrep?.status === "error" && /semgrep=ERROR/.test(oe.err) && !/semgrep=0/.test(oe.err) && /DEGRADED:semgrep-error/.test(oe.err),
       "collect-incr: a scanner error prints semgrep=ERROR and DEGRADED, not 0", oe.err);
+
+    // ---- 12. scanner exit codes: findings are not errors, tool errors are not clean ----
+    const ex2 = path.join(tmp, "exit-stubs");
+    fs.mkdirSync(ex2);
+    const mk = (n: string, body: string) => fs.writeFileSync(path.join(ex2, n), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    // lizard -w: exit 1 when it prints warnings, 0 (and no output) when none.
+    mk("lizard", `if [[ "$1" == "--version" ]]; then echo "1.17.0-stub"; exit 0; fi
+if [[ "\${LIZ_MODE:-warn}" == warn ]]; then echo "./a.js:1: warning: big has 90 NLOC, 21 CCN, 300 token, 2 PARAM, 95 length, 0 ND"; exit 1; fi
+exit 0`);
+    // vulture: exit 3 when it finds dead code.
+    mk("vulture", `if [[ "$1" == "--version" ]]; then echo "2.14-stub"; exit 0; fi
+echo "./c.py:1: unused import 'os' (90% confidence)"; exit 3`);
+    // npm audit without a lockfile prints an error object and exits 0/1.
+    mk("npm", `echo '{"error":{"code":"ENOLOCK","summary":"This command requires an existing lockfile."}}'; exit 1`);
+    const exPath = `${ex2}${path.delimiter}${process.env.PATH ?? ""}`;
+    write("c.py", "import os\n");
+    write("requirements.txt", "");
+    commit("py files");
+    const cw = run(["--full", "--only", "complexity", "--out", path.join(tmp, "cw.json"), "--ledger", path.join(tmp, "cw-l.json")], {}, exPath);
+    check(cw.out?.complexity?.status === "ok" && cw.out?.complexity?.findings?.length === 1 && cw.out?.complexity?.findings?.[0]?.ccn === 21,
+      "collect-incr: lizard warnings (exit 1) are findings, not an error", `${cw.err} ${JSON.stringify(cw.out?.complexity)}`);
+    const cn = run(["--full", "--only", "complexity", "--out", path.join(tmp, "cn.json"), "--ledger", path.join(tmp, "cn-l.json")], { LIZ_MODE: "none" }, exPath);
+    check(cn.out?.complexity?.status === "ok" && cn.out?.complexity?.findings?.length === 0, "collect-incr: lizard with no warnings is ok with 0 findings", `${cn.err} ${JSON.stringify(cn.out?.complexity)}`);
+    const dpath = `${ex2}${path.delimiter}${farm}`; // no knip on this PATH, so the python branch runs
+    const vd = run(["--full", "--only", "deadcode", "--out", path.join(tmp, "vd.json"), "--ledger", path.join(tmp, "vd-l.json")], {}, dpath);
+    check(vd.out?.deadcode?.status === "ok" && vd.out?.deadcode?.findings?.[0]?.path === "c.py" && vd.out?.deadcode?.findings?.[0]?.line === 1,
+      "collect-incr: vulture dead code (exit 3) is a finding, not an error", `${vd.err} ${JSON.stringify(vd.out?.deadcode)}`);
+    const na2 = run(["--full", "--only", "deps", "--out", path.join(tmp, "na2.json"), "--ledger", path.join(tmp, "na2-l.json")], {}, exPath);
+    check(na2.out?.deps?.status === "error" && /ENOLOCK/.test(na2.out?.deps?.error ?? "") && /deps=ERROR/.test(na2.err),
+      "collect-incr: npm audit ENOLOCK is an error, never 0 vulnerabilities", `${na2.err} ${JSON.stringify(na2.out?.deps)}`);
+    const se = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "se.json"), "--ledger", path.join(tmp, "se-l.json")], { SAST_ENGINE: "opengrep" }, `${stubs}${path.delimiter}${farm}`);
+    check(se.out?.semgrep?.status === "skipped" && /SAST_ENGINE=opengrep/.test(se.out?.semgrep?.install ?? ""),
+      "collect-incr: SAST_ENGINE=opengrep is honoured (not silently swapped for semgrep)", `${se.err} ${JSON.stringify(se.out?.semgrep)}`);
   } catch (e) {
     fail("collect-incr: test crashed", String((e as Error).message ?? e));
   } finally {

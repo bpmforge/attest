@@ -177,7 +177,12 @@ ENGINE=""; TRUFFLE=""
 TV_semgrep=""; RH_semgrep=""; TV_secrets=""; RH_secrets=""; TV_complexity=""; RH_complexity=""
 TV_deps="-"; RH_deps=""; TV_deadcode="none"; RH_deadcode=""; TV_dup="none"; RH_dup=""
 if want semgrep; then
-  command -v opengrep >/dev/null 2>&1 && ENGINE=opengrep; [[ -n "$ENGINE" ]] || { command -v semgrep >/dev/null 2>&1 && ENGINE=semgrep; }
+  # SAST_ENGINE=opengrep|semgrep forces the engine (same contract as semgrep-full-audit.sh and the SAST tools);
+  # a forced engine that is not installed is reported as skipped, never silently swapped.
+  case "${SAST_ENGINE:-}" in
+    opengrep|semgrep) command -v "$SAST_ENGINE" >/dev/null 2>&1 && ENGINE="$SAST_ENGINE" ;;
+    *) command -v opengrep >/dev/null 2>&1 && ENGINE=opengrep; [[ -n "$ENGINE" ]] || { command -v semgrep >/dev/null 2>&1 && ENGINE=semgrep; } ;;
+  esac
   if [[ -n "$ENGINE" ]]; then TV_semgrep="$ENGINE $(ver "$ENGINE")"; RH_semgrep="$(rules_hash_semgrep)"; fi
 fi
 if want secrets; then
@@ -289,7 +294,9 @@ skipped() { jq -n --arg t "$1" --arg hint "$2" '{status:"skipped",tool:$t,instal
 
 # ---- semgrep / opengrep ------------------------------------------------------
 if want semgrep; then
-  if [[ -z "$ENGINE" ]]; then skipped semgrep "pipx install semgrep" semgrep
+  if [[ -z "$ENGINE" ]]; then
+    if [[ "${SAST_ENGINE:-}" == opengrep || "${SAST_ENGINE:-}" == semgrep ]]; then skipped "$SAST_ENGINE" "SAST_ENGINE=$SAST_ENGINE is not installed" semgrep
+    else skipped semgrep "install opengrep (preferred, see references/semgrep-guide.md) or pipx install semgrep" semgrep; fi
   else
     resolve_fl semgrep "$TV_semgrep" "$RH_semgrep"; SC="$R_MODE"; load_existing semgrep
     # Rule sources: registry (auto) + project .semgrep/ + in-house packs ($RULEPACKS_DIR).
@@ -357,10 +364,16 @@ fi
 if want deps && ! cache_hit deps "$DEPS_KEY" "$TV_deps"; then
   if   [[ -f package.json ]]; then
     timeout 600 npm audit --audit-level=high --json > "$TMP/deps.raw" 2>/dev/null || true
+    # npm reports its own failures (ENOLOCK with no package-lock.json — e.g. yarn/pnpm projects —,
+    # registry/network errors) as {"error":{...}} JSON; that is an error, never "0 vulnerabilities".
+    if jq -e 'type=="object" and has("error")' "$TMP/deps.raw" >/dev/null 2>&1; then
+      jq '{status:"error",tool:"npm-audit",error:("\(.error.code // "npm-error"): \(.error.summary // "npm audit failed")"),findings:[]}' "$TMP/deps.raw" > "$TMP/deps.json"
+    else
     jq '{status:"ok",tool:"npm-audit",
          summary:(.metadata.vulnerabilities//{}),
          findings:[(.vulnerabilities//{})[]? | {name:.name, severity:.severity, range:.range, fixAvailable:(.fixAvailable!=false), via:[.via[]? | (if type=="object" then .title else . end)]}]}' \
       "$TMP/deps.raw" > "$TMP/deps.json" 2>/dev/null || jq -n '{status:"error",tool:"npm-audit",findings:[]}' > "$TMP/deps.json"
+    fi
   elif [[ -f pyproject.toml || -f requirements.txt ]]; then
     if command -v pip-audit >/dev/null 2>&1; then
       timeout 600 pip-audit -f json > "$TMP/deps.raw" 2>/dev/null || true
@@ -393,9 +406,16 @@ if want deadcode && ! cache_hit deadcode "$TREE_HASH" "$TV_deadcode"; then
          findings:{files:(.files//[]), exports:[(.issues//[])[]? | {file:.file, exports:[.exports[]?.name], types:[.types[]?.name], unlisted:[.unlisted[]?.name]}]}}' \
       "$TMP/knip.raw" > "$TMP/deadcode.json" 2>/dev/null || jq -n '{status:"error",tool:"knip",findings:[]}' > "$TMP/deadcode.json"
   elif { [[ -f pyproject.toml || -f requirements.txt ]]; } && command -v vulture >/dev/null 2>&1; then
-    timeout 600 vulture . --min-confidence 80 2>/dev/null | sed 's/^\.\///' \
-      | awk -F: '{ $1=$1; printf "{\"path\":\"%s\",\"line\":%s,\"message\":\"%s\"}\n", $1, $2, substr($0, index($0,$3)) }' | jq -s '{status:"ok",tool:"vulture",findings:.}' > "$TMP/deadcode.json" 2>/dev/null \
-      || jq -n '{status:"error",tool:"vulture",findings:[]}' > "$TMP/deadcode.json"
+    # vulture exits 3 when it FINDS dead code (0 = none); only other codes are failures.
+    VRC=0; timeout 600 vulture . --min-confidence 80 > "$TMP/vulture.raw" 2> "$TMP/vulture.err" || VRC=$?
+    if [[ $VRC -eq 0 || $VRC -eq 3 ]]; then
+      sed 's/^\.\///' "$TMP/vulture.raw" \
+        | jq -R 'capture("^(?<path>[^:]+):(?<line>[0-9]+): (?<message>.*)$") | .line |= tonumber' \
+        | jq -s '{status:"ok",tool:"vulture",findings:.}' > "$TMP/deadcode.json" 2>/dev/null \
+        || jq -n '{status:"error",tool:"vulture",error:"could not parse vulture output",findings:[]}' > "$TMP/deadcode.json"
+    else
+      jq -n --argjson rc "$VRC" --arg e "$(tail -c 1000 "$TMP/vulture.err")" '{status:"error",tool:"vulture",exit_code:$rc,error:$e,findings:[]}' > "$TMP/deadcode.json"
+    fi
   else
     skipped "knip|vulture" "npm i -g knip  /  pipx install vulture" deadcode
   fi
@@ -421,11 +441,17 @@ if want complexity; then
     resolve_fl complexity "$TV_complexity" "$RH_complexity"; SC="$R_MODE"; load_existing complexity
     if [[ "$SC" != "tree" ]]; then TARGETS=(${EXISTING[@]+"${EXISTING[@]}"}); else TARGETS=(.); fi
     if [[ ${#TARGETS[@]} -gt 0 ]]; then
-      timeout 600 lizard -C 15 -L 80 -w "${TARGETS[@]}" 2>/dev/null \
-        | grep -E '^[^ ].*: warning:' \
+      # lizard -w exits 1 when it PRINTS warnings (0 = none), and grep exits 1 on no match; under
+      # pipefail either made every run an "error". Capture first, then judge lizard's own exit code.
+      LRC=0; timeout 600 lizard -C 15 -L 80 -w "${TARGETS[@]}" > "$TMP/lizard.raw" 2> "$TMP/lizard.err" || LRC=$?
+      if [[ $LRC -gt 1 ]]; then
+        jq -n --argjson rc "$LRC" --arg e "$(tail -c 1000 "$TMP/lizard.err")" '{status:"error",tool:"lizard",exit_code:$rc,error:$e,findings:[]}' > "$TMP/complexity.json"
+      else
+      { grep -E '^[^ ].*: warning:' "$TMP/lizard.raw" || true; } \
         | sed -E 's/^(.*):([0-9]+): warning: ([^ ]+) has ([0-9]+) NLOC, ([0-9]+) CCN, [0-9]+ token, ([0-9]+) PARAM.*/{"path":"\1","line":\2,"function":"\3","nloc":\4,"ccn":\5,"params":\6}/' \
-        | grep '^{' | jq -s --arg s "$SC" '{status:"ok",tool:"lizard",scope:$s,thresholds:{ccn:15,nloc:80},findings:.}' > "$TMP/complexity.json" 2>/dev/null \
-        || jq -n '{status:"error",tool:"lizard",findings:[]}' > "$TMP/complexity.json"
+        | { grep '^{' || true; } | jq -s --arg s "$SC" '{status:"ok",tool:"lizard",scope:$s,thresholds:{ccn:15,nloc:80},findings:.}' > "$TMP/complexity.json" 2>/dev/null \
+        || jq -n '{status:"error",tool:"lizard",error:"could not parse lizard output",findings:[]}' > "$TMP/complexity.json"
+      fi
     else jq -n --arg sc "$SC" '{status:"ok",tool:"lizard",scope:$sc,note:"no changed files",findings:[]}' > "$TMP/complexity.json"; fi
     merge_fl complexity
   elif command -v radon >/dev/null 2>&1 && [[ -f pyproject.toml || -f requirements.txt ]]; then
