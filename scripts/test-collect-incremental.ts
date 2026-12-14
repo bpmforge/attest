@@ -310,7 +310,7 @@ echo '{"results":[],"errors":[]}'
     fs.mkdirSync(packs);
     fs.writeFileSync(path.join(packs, "p.yml"), "rules: []\n");
     fs.writeFileSync(argLog, "");
-    const o1 = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "og1.json"), "--ledger", path.join(tmp, "og-ledger.json")], { RULEPACKS_DIR: packs }, ogPath);
+    const o1 = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "og1.json"), "--ledger", path.join(tmp, "og-ledger.json")], { RULEPACKS_DIR: packs, ATTEST_BUNDLED_RULES: "off" }, ogPath);
     const ogArgs = fs.readFileSync(argLog, "utf8");
     check(o1.out?.semgrep?.status === "ok" && o1.out?.semgrep?.tool === "opengrep", "collect-incr: opengrep engine scans with status ok (no --metrics)", `${o1.err} ${JSON.stringify(o1.out?.semgrep)}`);
     check(!/--metrics/.test(ogArgs), "collect-incr: --metrics=off is not passed to opengrep", ogArgs);
@@ -318,17 +318,27 @@ echo '{"results":[],"errors":[]}'
     check(JSON.stringify(o1.out?.semgrep?.rule_sources) === JSON.stringify(["auto", ".semgrep", packs]) && !o1.out?.semgrep?.coverage_warning && !/DEGRADED/.test(o1.err),
       "collect-incr: rule_sources recorded, no degraded warning with packs present", `${o1.err} ${JSON.stringify(o1.out?.semgrep)}`);
     const relRun = spawnSync("bash", [collect, "--root", fx, "--full", "--only", "semgrep", "--out", path.join(tmp, "og-rel.json"), "--ledger", path.join(tmp, "og-rel-ledger.json")],
-      { cwd: tmp, env: { ...baseEnv, PATH: ogPath, RULEPACKS_DIR: "packs" }, encoding: "utf8" });
+      { cwd: tmp, env: { ...baseEnv, PATH: ogPath, RULEPACKS_DIR: "packs", ATTEST_BUNDLED_RULES: "off" }, encoding: "utf8" });
     const rel = JSON.parse(fs.readFileSync(path.join(tmp, "og-rel.json"), "utf8"));
     check(rel.semgrep?.rule_sources?.includes(packs), "collect-incr: a relative RULEPACKS_DIR is resolved against the caller's cwd", `${relRun.stderr} ${JSON.stringify(rel.semgrep)}`);
     // Semgrep still gets --metrics=off; with no .semgrep and no packs the run is flagged registry-only.
     fs.rmSync(path.join(fx, ".semgrep"), { recursive: true, force: true });
     const sgArgs = path.join(tmp, "sg-args.log");
-    const sg = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "sg.json"), "--ledger", path.join(tmp, "sg-ledger.json")], { RULEPACKS_DIR: "", SG_ARGS: sgArgs });
+    const sg = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "sg.json"), "--ledger", path.join(tmp, "sg-ledger.json")], { RULEPACKS_DIR: "", SG_ARGS: sgArgs, ATTEST_BUNDLED_RULES: "off" });
     check(/--metrics=off/.test(fs.existsSync(sgArgs) ? fs.readFileSync(sgArgs, "utf8") : "") && sg.out?.semgrep?.status === "ok" && sg.out?.semgrep?.tool === "semgrep",
       "collect-incr: semgrep engine still gets --metrics=off", sg.err);
     check(/registry-only/.test(sg.out?.semgrep?.coverage_warning ?? "") && /semgrep=\d+\(registry-only\)/.test(sg.err) && /DEGRADED:semgrep-registry-only/.test(sg.err) && /WARNING semgrep coverage degraded/.test(sg.err),
       "collect-incr: no RULEPACKS_DIR and no .semgrep -> registry-only coverage warning", sg.err);
+    // attest's bundled custom rules are a rule source by default (the tester's #13 follow-up: with
+    // RULEPACKS_DIR at bpm-rulepacks the attest-only rules never ran).
+    const bundled = path.join(root, ".semgrep/custom-rules");
+    fs.writeFileSync(argLog, "");
+    const bd = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "bd.json"), "--ledger", path.join(tmp, "bd-l.json")], { RULEPACKS_DIR: packs }, ogPath);
+    check(fs.readFileSync(argLog, "utf8").includes(`--config ${bundled}`) && (bd.out?.semgrep?.rule_sources ?? []).includes(bundled) && !bd.out?.semgrep?.coverage_warning,
+      "collect-incr: attest's bundled .semgrep/custom-rules are loaded by default", `${bd.err} ${JSON.stringify(bd.out?.semgrep?.rule_sources)}`);
+    const bo = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "bo.json"), "--ledger", path.join(tmp, "bo-l.json")], { RULEPACKS_DIR: "", ATTEST_BUNDLED_RULES: "off" }, ogPath);
+    check(!(bo.out?.semgrep?.rule_sources ?? []).includes(bundled) && /registry-only/.test(bo.out?.semgrep?.coverage_warning ?? ""),
+      "collect-incr: ATTEST_BUNDLED_RULES=off drops them (and with nothing else, the run is registry-only)", `${bo.err} ${JSON.stringify(bo.out?.semgrep)}`);
     // An engine error reads as ERROR, never as 0 findings.
     fs.writeFileSync(path.join(og, "opengrep"), `#!/usr/bin/env bash
 if [[ "$1" == "--version" ]]; then echo "1.25.0-stub"; exit 0; fi
