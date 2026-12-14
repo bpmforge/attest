@@ -14,6 +14,11 @@
 # file instead of re-running the tools (see security-auditor.md and
 # code-reviewer.md dispatch tables, and integration-review.mjs).
 #
+# SAST rule sources: `--config auto` + project `.semgrep/` + `$RULEPACKS_DIR` (in-house packs),
+# listed in semgrep.rule_sources. With neither .semgrep/ nor RULEPACKS_DIR the run is
+# registry-only and semgrep.coverage_warning is set. `--metrics=off` goes to Semgrep only
+# (Opengrep rejects it). A scanner that errored prints ERROR in the totals line, never 0.
+#
 # Every tool is optional: a missing one is recorded as {"status":"skipped"}
 # with the install hint, never a failure. `--base`/`--head` restrict semgrep,
 # secrets and complexity to the files changed in that range (the
@@ -88,6 +93,11 @@ done
 case "$MODE" in auto|full|diff) ;; *) echo "collect.sh: --mode must be auto|full|diff" >&2; exit 2 ;; esac
 [[ "$FULL_FLAG" -eq 1 ]] && MODE="full"
 ROOT="$(cd "$ROOT" 2>/dev/null && pwd)" || { echo "collect.sh: bad --root" >&2; exit 2; }
+# RULEPACKS_DIR may be relative to the caller's cwd; resolve it before we cd into --root.
+if [[ -n "${RULEPACKS_DIR:-}" ]]; then
+  if [[ -d "$RULEPACKS_DIR" ]]; then RULEPACKS_DIR="$(cd "$RULEPACKS_DIR" && pwd)"
+  else echo "collect.sh: WARNING RULEPACKS_DIR=$RULEPACKS_DIR is not a directory; rule packs will not run" >&2; RULEPACKS_DIR=""; fi
+fi
 command -v jq >/dev/null 2>&1 || { echo "collect.sh: jq is required" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "collect.sh: node is required" >&2; exit 2; }
 cd "$ROOT" || exit 2
@@ -282,21 +292,36 @@ if want semgrep; then
   if [[ -z "$ENGINE" ]]; then skipped semgrep "pipx install semgrep" semgrep
   else
     resolve_fl semgrep "$TV_semgrep" "$RH_semgrep"; SC="$R_MODE"; load_existing semgrep
-    CFG=(--config auto); [[ -d .semgrep ]] && CFG+=(--config .semgrep)
+    # Rule sources: registry (auto) + project .semgrep/ + in-house packs ($RULEPACKS_DIR).
+    CFG=(--config auto); SRC=(auto); COV=""
+    [[ -d .semgrep ]] && { CFG+=(--config .semgrep); SRC+=(.semgrep); }
+    [[ -n "${RULEPACKS_DIR:-}" ]] && { CFG+=(--config "$RULEPACKS_DIR"); SRC+=("$RULEPACKS_DIR"); }
+    if [[ ${#SRC[@]} -eq 1 ]]; then
+      COV="registry-only: neither RULEPACKS_DIR nor a project .semgrep/ folder is available"
+      echo "collect.sh: WARNING semgrep coverage degraded ($COV)" >&2
+    fi
+    SRCJ="$(printf '%s\n' "${SRC[@]}" | jq -R . | jq -sc .)"
+    # Opengrep rejects --metrics (and sends no metrics); only Semgrep gets the flag.
+    # ${MF[@]+...} keeps an empty array safe under `set -u` on bash 3.2.
+    MF=(); [[ "${ENGINE##*/}" == semgrep* ]] && MF=(--metrics=off)
     if [[ "$SC" != "tree" && ${#EXISTING[@]} -eq 0 ]]; then
       jq -n --arg sc "$SC" '{status:"ok",tool:"semgrep",scope:$sc,note:"no scannable changed files",findings:[]}' > "$TMP/semgrep.json"
     else
       TARGETS=(.); [[ "$SC" != "tree" ]] && TARGETS=("${EXISTING[@]}")
-      timeout 900 "$ENGINE" scan "${CFG[@]}" --json --quiet --metrics=off "${TARGETS[@]}" > "$TMP/semgrep.raw" 2> "$TMP/semgrep.err" || true
+      SG_RC=0
+      timeout 900 "$ENGINE" scan "${CFG[@]}" --json --quiet ${MF[@]+"${MF[@]}"} "${TARGETS[@]}" > "$TMP/semgrep.raw" 2> "$TMP/semgrep.err" || SG_RC=$?
       if jq -e . "$TMP/semgrep.raw" >/dev/null 2>&1; then
         jq --arg t "$ENGINE" --arg s "$SC" '{status:"ok",tool:$t,scope:$s,
           findings:[.results[]? | {rule:.check_id, severity:(.extra.severity//"UNKNOWN"), path:.path, line:.start.line,
                                    message:(.extra.message//""), cwe:(.extra.metadata.cwe//null), owasp:(.extra.metadata.owasp//null)}],
           errors:[.errors[]? | .message] }' "$TMP/semgrep.raw" > "$TMP/semgrep.json"
       else
-        jq -n --arg t "$ENGINE" --arg e "$(tail -c 2000 "$TMP/semgrep.err")" '{status:"error",tool:$t,error:$e,findings:[]}' > "$TMP/semgrep.json"
+        jq -n --arg t "$ENGINE" --arg e "$(tail -c 2000 "$TMP/semgrep.err")" --argjson rc "$SG_RC" \
+          '{status:"error",tool:$t,exit_code:$rc,error:(if $e == "" then "\($t) exited \($rc) with no JSON output" else $e end),findings:[]}' > "$TMP/semgrep.json"
       fi
     fi
+    jq --argjson src "$SRCJ" --arg cov "$COV" '.rule_sources = $src | if $cov != "" then .coverage_warning = $cov else . end' \
+      "$TMP/semgrep.json" > "$TMP/semgrep.json.a" && mv "$TMP/semgrep.json.a" "$TMP/semgrep.json"
     merge_fl semgrep
   fi
 fi
@@ -483,12 +508,19 @@ if [[ "$SCOPE" != "range" && -n "$HEAD_FULL" ]]; then
 fi
 
 # Totals line for humans and for the caller's log.
-jq -r '[ "scope=\(.meta.scope)",
+# A scanner that errored prints ERROR (never 0, which would read as a clean scan); semgrep
+# running on registry rules only is marked "(registry-only)"; any of these adds a DEGRADED: token.
+jq -r 'def n(s): if s == null then "skipped" elif s.status == "error" then "ERROR" elif s.status == "skipped" then "skipped"
+                 else (s.findings|length? // "skipped") end;
+       [ "scope=\(.meta.scope)",
          (if .meta.scope=="incremental" then "base=\(.meta.base_full_sha[0:7]) changed=\(.meta.changed_files|length)" else empty end),
-         "semgrep=\(.semgrep.findings|length? // "skipped")",
-         "secrets=\(.secrets.findings|length? // "skipped")",
-         "deps=\(.deps.findings|length? // "skipped")",
-         "deadcode=\(if .deadcode.findings|type=="object" then (.deadcode.findings.files|length) + (.deadcode.findings.exports|length) else (.deadcode.findings|length? // "skipped") end)",
-         "dup=\(.dup.findings|length? // "skipped")",
-         "complexity=\(.complexity.findings|length? // "skipped")" ] | join(" ")' "$OUT" >&2
+         "semgrep=\(n(.semgrep))\(if .semgrep.coverage_warning then "(registry-only)" else "" end)",
+         "secrets=\(n(.secrets))",
+         "deps=\(n(.deps))",
+         "deadcode=\(if .deadcode.status == "error" then "ERROR" elif .deadcode.findings|type=="object" then (.deadcode.findings.files|length) + (.deadcode.findings.exports|length) else n(.deadcode) end)",
+         "dup=\(n(.dup))",
+         "complexity=\(n(.complexity))",
+         ([ to_entries[] | select(.key != "meta") | select(.value.status == "error") | .key ] as $err
+          | (if .semgrep.coverage_warning then ["semgrep-registry-only"] else [] end) as $cov
+          | if ($err + $cov | length) > 0 then "DEGRADED:\(($err | map(. + "-error")) + $cov | join(","))" else empty end) ] | join(" ")' "$OUT" >&2
 echo "$OUT"

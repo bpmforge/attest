@@ -39,6 +39,7 @@ export async function testCollectIncremental(
       "semgrep",
       `if [[ "$1" == "--version" ]]; then echo "1.0.0-stub"; exit 0; fi
 echo semgrep >> "$STUB_LOG"
+[[ -n "\${SG_ARGS:-}" ]] && printf '%s\\n' "$*" >> "$SG_ARGS"
 shift; targets=()
 while [[ $# -gt 0 ]]; do case "$1" in --config) shift 2;; --json|--quiet|--metrics=off) shift;; *) targets+=("$1"); shift;; esac; done
 grep -rnH --exclude-dir=.git --exclude-dir=docs --exclude-dir=.semgrep -- "VULN" "\${targets[@]}" 2>/dev/null \\
@@ -292,6 +293,50 @@ echo knip >> "$STUB_LOG"; echo '{"files":[],"issues":[]}'`,
     check(jqv.status === 0, "collect-incr: output passes jq -e .");
     const bareInc = run(["--ledger", path.join(tmp, "bare-ledger.json"), "--out", path.join(tmp, "bare2.json")], {}, farm);
     check(bareInc.status === 0 && bareInc.out?.semgrep?.status === "skipped" && bareInc.out?.secrets?.status === "ok", "collect-incr: tool-less auto run still valid", bareInc.err);
+
+    // ---- 11. Opengrep engine, rule sources, degraded coverage (#13, #14) ----
+    const og = path.join(tmp, "og-stubs");
+    fs.mkdirSync(og);
+    const argLog = path.join(tmp, "og-args.log");
+    // Opengrep rejects --metrics like the real 1.25 CLI; logs every --config it receives.
+    fs.writeFileSync(path.join(og, "opengrep"), `#!/usr/bin/env bash
+if [[ "$1" == "--version" ]]; then echo "1.25.0-stub"; exit 0; fi
+printf '%s\n' "$*" >> "${argLog}"
+for a in "$@"; do [[ "$a" == --metrics* ]] && { echo "opengrep: unknown option $a" >&2; exit 2; }; done
+echo '{"results":[],"errors":[]}'
+`, { mode: 0o755 });
+    const ogPath = `${og}${path.delimiter}${stubs}${path.delimiter}${process.env.PATH ?? ""}`;
+    const packs = path.join(tmp, "packs");
+    fs.mkdirSync(packs);
+    fs.writeFileSync(path.join(packs, "p.yml"), "rules: []\n");
+    fs.writeFileSync(argLog, "");
+    const o1 = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "og1.json"), "--ledger", path.join(tmp, "og-ledger.json")], { RULEPACKS_DIR: packs }, ogPath);
+    const ogArgs = fs.readFileSync(argLog, "utf8");
+    check(o1.out?.semgrep?.status === "ok" && o1.out?.semgrep?.tool === "opengrep", "collect-incr: opengrep engine scans with status ok (no --metrics)", `${o1.err} ${JSON.stringify(o1.out?.semgrep)}`);
+    check(!/--metrics/.test(ogArgs), "collect-incr: --metrics=off is not passed to opengrep", ogArgs);
+    check(ogArgs.includes(`--config ${packs}`) && ogArgs.includes("--config .semgrep"), "collect-incr: RULEPACKS_DIR and .semgrep are both passed as rule sources", ogArgs);
+    check(JSON.stringify(o1.out?.semgrep?.rule_sources) === JSON.stringify(["auto", ".semgrep", packs]) && !o1.out?.semgrep?.coverage_warning && !/DEGRADED/.test(o1.err),
+      "collect-incr: rule_sources recorded, no degraded warning with packs present", `${o1.err} ${JSON.stringify(o1.out?.semgrep)}`);
+    const relRun = spawnSync("bash", [collect, "--root", fx, "--full", "--only", "semgrep", "--out", path.join(tmp, "og-rel.json"), "--ledger", path.join(tmp, "og-rel-ledger.json")],
+      { cwd: tmp, env: { ...baseEnv, PATH: ogPath, RULEPACKS_DIR: "packs" }, encoding: "utf8" });
+    const rel = JSON.parse(fs.readFileSync(path.join(tmp, "og-rel.json"), "utf8"));
+    check(rel.semgrep?.rule_sources?.includes(packs), "collect-incr: a relative RULEPACKS_DIR is resolved against the caller's cwd", `${relRun.stderr} ${JSON.stringify(rel.semgrep)}`);
+    // Semgrep still gets --metrics=off; with no .semgrep and no packs the run is flagged registry-only.
+    fs.rmSync(path.join(fx, ".semgrep"), { recursive: true, force: true });
+    const sgArgs = path.join(tmp, "sg-args.log");
+    const sg = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "sg.json"), "--ledger", path.join(tmp, "sg-ledger.json")], { RULEPACKS_DIR: "", SG_ARGS: sgArgs });
+    check(/--metrics=off/.test(fs.existsSync(sgArgs) ? fs.readFileSync(sgArgs, "utf8") : "") && sg.out?.semgrep?.status === "ok" && sg.out?.semgrep?.tool === "semgrep",
+      "collect-incr: semgrep engine still gets --metrics=off", sg.err);
+    check(/registry-only/.test(sg.out?.semgrep?.coverage_warning ?? "") && /semgrep=\d+\(registry-only\)/.test(sg.err) && /DEGRADED:semgrep-registry-only/.test(sg.err) && /WARNING semgrep coverage degraded/.test(sg.err),
+      "collect-incr: no RULEPACKS_DIR and no .semgrep -> registry-only coverage warning", sg.err);
+    // An engine error reads as ERROR, never as 0 findings.
+    fs.writeFileSync(path.join(og, "opengrep"), `#!/usr/bin/env bash
+if [[ "$1" == "--version" ]]; then echo "1.25.0-stub"; exit 0; fi
+echo "boom" >&2; exit 2
+`, { mode: 0o755 });
+    const oe = run(["--full", "--only", "semgrep", "--out", path.join(tmp, "og-err.json"), "--ledger", path.join(tmp, "og-err-ledger.json")], { RULEPACKS_DIR: packs }, ogPath);
+    check(oe.out?.semgrep?.status === "error" && /semgrep=ERROR/.test(oe.err) && !/semgrep=0/.test(oe.err) && /DEGRADED:semgrep-error/.test(oe.err),
+      "collect-incr: a scanner error prints semgrep=ERROR and DEGRADED, not 0", oe.err);
   } catch (e) {
     fail("collect-incr: test crashed", String((e as Error).message ?? e));
   } finally {
