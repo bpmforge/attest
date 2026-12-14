@@ -289,7 +289,7 @@ semgrep scan \
   --config p/ci \
   --config p/secrets \
   --config p/<language> \
-  --metrics=off
+  --metrics=off   # Semgrep only — Opengrep rejects --metrics; omit it there
 ```
 
 - `p/ci` is optimized for CI: Semgrep's curated set of high-precision rules
@@ -316,6 +316,7 @@ semgrep scan \
   --config .semgrep/project-rules \
   --json --sarif --metrics=off \
   -o docs/security/semgrep-results.json
+# --metrics=off is Semgrep-only: Opengrep rejects the flag (and sends no metrics)
 ```
 
 The `scripts/semgrep-full-audit.sh` script handles all of this automatically — detects language, framework, IaC presence, and composes the right config list.
@@ -685,7 +686,7 @@ Semgrep supports automated fixes for rules that include a `fix:` field. **In thi
 
 ## Metrics Opt-Out
 
-Semgrep phones home with scan metadata by default. For privacy-sensitive projects, always pass `--metrics=off`. Our `hooks/semgrep-full-audit.sh` sets this by default.
+Semgrep phones home with scan metadata by default. For privacy-sensitive projects, always pass `--metrics=off` **to Semgrep**. **Opengrep sends no metrics and rejects the flag** (`opengrep scan: unknown option '--metrics'`, verified on 1.25.0), so drop it when the engine is `opengrep` — the commands above are written for the Semgrep fallback. `scripts/semgrep-full-audit.sh`, `scripts/scan/collect.sh` and the `semgrep-scan` tool add or strip it per engine automatically.
 
 ---
 
