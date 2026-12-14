@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **`js-custom.xss.html-string-attribute-interpolation` missed attributes split across template literals** ([#13](https://github.com/bpmforge/attest/issues/13), reported by the tester on 3.19.0). An attribute opened in one literal (`` `<div style="…` ``) and continued in the next one joined with `+` (`` `border:1px solid ${item.color};">` ``) now flags the risky interpolation itself (the match starts at the value via `\K`), for double- and single-quoted attributes; escaped values stay unflagged.
+- **The default setup never ran attest's own rules** (#13). `scripts/scan/collect.sh` now also loads attest's bundled `.semgrep/custom-rules` (resolved from the script's own location, so it works installed too) alongside `auto`, the project `.semgrep/` and `$RULEPACKS_DIR`; it is listed in `semgrep.rule_sources` and part of the rules hash. `ATTEST_BUNDLED_RULES=off` disables it, a directory path overrides it.
+
 ## [3.19.0] — 2026-12-14
 
 ### Added

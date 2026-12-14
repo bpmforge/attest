@@ -14,8 +14,9 @@
 # file instead of re-running the tools (see security-auditor.md and
 # code-reviewer.md dispatch tables, and integration-review.mjs).
 #
-# SAST rule sources: `--config auto` + project `.semgrep/` + `$RULEPACKS_DIR` (in-house packs),
-# listed in semgrep.rule_sources. With neither .semgrep/ nor RULEPACKS_DIR the run is
+# SAST rule sources: `--config auto` + project `.semgrep/` + `$RULEPACKS_DIR` (in-house packs)
+# + attest's bundled `.semgrep/custom-rules` (ATTEST_BUNDLED_RULES=off|<dir>),
+# listed in semgrep.rule_sources. With none of the last three the run is
 # registry-only and semgrep.coverage_warning is set. `--metrics=off` goes to Semgrep only
 # (Opengrep rejects it). A scanner that errored prints ERROR in the totals line, never 0.
 #
@@ -93,6 +94,15 @@ done
 case "$MODE" in auto|full|diff) ;; *) echo "collect.sh: --mode must be auto|full|diff" >&2; exit 2 ;; esac
 [[ "$FULL_FLAG" -eq 1 ]] && MODE="full"
 ROOT="$(cd "$ROOT" 2>/dev/null && pwd)" || { echo "collect.sh: bad --root" >&2; exit 2; }
+# attest's bundled gap-filler rules (.semgrep/custom-rules, installed next to scripts/), resolved from
+# this script's own location before the cd. ATTEST_BUNDLED_RULES=off disables them; a path overrides.
+BUNDLED_RULES=""
+case "${ATTEST_BUNDLED_RULES:-}" in
+  off|0|false) ;;
+  "") _sd="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+      [[ -n "$_sd" && -d "$_sd/../../.semgrep/custom-rules" ]] && BUNDLED_RULES="$(cd "$_sd/../../.semgrep/custom-rules" && pwd)" ;;
+  *)  [[ -d "$ATTEST_BUNDLED_RULES" ]] && BUNDLED_RULES="$(cd "$ATTEST_BUNDLED_RULES" && pwd)" ;;
+esac
 # RULEPACKS_DIR may be relative to the caller's cwd; resolve it before we cd into --root.
 if [[ -n "${RULEPACKS_DIR:-}" ]]; then
   if [[ -d "$RULEPACKS_DIR" ]]; then RULEPACKS_DIR="$(cd "$RULEPACKS_DIR" && pwd)"
@@ -145,7 +155,7 @@ if [[ -n "$HEAD_FULL" ]]; then
 fi
 
 rules_hash_semgrep() {
-  { for d in .semgrep "${RULEPACKS_DIR:-}"; do
+  { for d in .semgrep "${RULEPACKS_DIR:-}" "${BUNDLED_RULES:-}"; do
       [[ -n "$d" && -d "$d" ]] || continue
       find "$d" -type f -not -path '*/.git/*' | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(sha < "$f")"; done
     done; printf 'cfg:auto\n'; } | sha
@@ -303,8 +313,9 @@ if want semgrep; then
     CFG=(--config auto); SRC=(auto); COV=""
     [[ -d .semgrep ]] && { CFG+=(--config .semgrep); SRC+=(.semgrep); }
     [[ -n "${RULEPACKS_DIR:-}" ]] && { CFG+=(--config "$RULEPACKS_DIR"); SRC+=("$RULEPACKS_DIR"); }
+    [[ -n "$BUNDLED_RULES" ]] && { CFG+=(--config "$BUNDLED_RULES"); SRC+=("$BUNDLED_RULES"); }
     if [[ ${#SRC[@]} -eq 1 ]]; then
-      COV="registry-only: neither RULEPACKS_DIR nor a project .semgrep/ folder is available"
+      COV="registry-only: no RULEPACKS_DIR, no project .semgrep/ folder and no attest bundled rules are available"
       echo "collect.sh: WARNING semgrep coverage degraded ($COV)" >&2
     fi
     SRCJ="$(printf '%s\n' "${SRC[@]}" | jq -R . | jq -sc .)"

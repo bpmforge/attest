@@ -447,7 +447,12 @@ rules:
       data, a quote breaks out of the attribute (e.g. `red"><meta ...>`).
       Escape it for attribute context (escapeHtml/escapeAttr), or validate
       it against a strict allow-list (e.g. a colour regex) first.
-    pattern-regex: '\b[A-Za-z][\w:-]*\s*=\s*(?:"[^"`]*|''[^''`]*)\$\{\s*(?!(?:escapeHtml|escapeHTML|escapeAttr|escapeAttribute|htmlEscape|encodeURIComponent|encodeURI|Number|parseInt|parseFloat|Math\.\w+|sanitize\w*|DOMPurify\.sanitize)\s*\()[^}]+\}'
+    # Same literal, or an attribute opened in one template literal and continued in the
+    # next one joined with `+` (\K reports the risky interpolation, not the attribute start).
+    pattern-either:
+      - pattern-regex: '\b[A-Za-z][\w:-]*\s*=\s*(?:"[^"`]*|''[^''`]*)\$\{\s*(?!(?:escapeHtml|escapeHTML|escapeAttr|escapeAttribute|htmlEscape|encodeURIComponent|encodeURI|Number|parseInt|parseFloat|Math\.\w+|sanitize\w*|DOMPurify\.sanitize)\s*\()[^}]+\}'
+      - pattern-regex: '\b[A-Za-z][\w:-]*\s*=\s*"[^"`]*`(?:\s*\+\s*`[^"`]*`)*?\s*\+\s*`[^"`]*?\K\$\{\s*(?!(?:escapeHtml|escapeHTML|escapeAttr|escapeAttribute|htmlEscape|encodeURIComponent|encodeURI|Number|parseInt|parseFloat|Math\.\w+|sanitize\w*|DOMPurify\.sanitize)\s*\()[^}]+\}'
+      - pattern-regex: '\b[A-Za-z][\w:-]*\s*=\s*''[^''`]*`(?:\s*\+\s*`[^''`]*`)*?\s*\+\s*`[^''`]*?\K\$\{\s*(?!(?:escapeHtml|escapeHTML|escapeAttr|escapeAttribute|htmlEscape|encodeURIComponent|encodeURI|Number|parseInt|parseFloat|Math\.\w+|sanitize\w*|DOMPurify\.sanitize)\s*\()[^}]+\}'
     metadata:
       cwe: ["CWE-79"]
       owasp: ["A03:2021"]
