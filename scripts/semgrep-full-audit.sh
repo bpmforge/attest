@@ -87,6 +87,11 @@ else
   exit 1
 fi
 
+# Opengrep rejects --metrics (and sends no metrics); only Semgrep gets --metrics=off.
+# Expand with ${METRICS[@]+"${METRICS[@]}"} so an empty array is safe under set -u on bash 3.2.
+METRICS=()
+[ "$ENGINE" = "semgrep" ] && METRICS=(--metrics=off)
+
 # In-house rulepacks — the client-safe default rule source.
 # Override with RULEPACKS_DIR; auto-detected from common clone locations.
 if [ -n "${RULEPACKS_DIR:-}" ]; then
@@ -184,7 +189,7 @@ probe_registry_pack() {
   local tmpdir
   tmpdir=$(mktemp -d)
   echo "// probe" > "$tmpdir/probe.js"
-  "$ENGINE" scan --config "$config" --metrics=off --json -o /dev/null "$tmpdir" \
+  "$ENGINE" scan --config "$config" ${METRICS[@]+"${METRICS[@]}"} --json -o /dev/null "$tmpdir" \
     2>/dev/null
   local rc=$?
   rm -rf "$tmpdir"
@@ -241,7 +246,7 @@ add_community_dir() {
   local tmpdir
   tmpdir=$(mktemp -d)
   echo "// probe" > "$tmpdir/probe.js"
-  "$ENGINE" scan --config "$dir" --metrics=off --json -o /dev/null "$tmpdir" 2>/dev/null
+  "$ENGINE" scan --config "$dir" ${METRICS[@]+"${METRICS[@]}"} --json -o /dev/null "$tmpdir" 2>/dev/null
   local rc=$?
   rm -rf "$tmpdir"
   if [ "$rc" -eq 7 ]; then
@@ -667,7 +672,7 @@ fi
 FLAGS=()
 FLAGS+=(--json -o "$JSON_OUT")
 FLAGS+=(--sarif-output "$SARIF_OUT")
-FLAGS+=(--metrics=off)  # don't phone home
+FLAGS+=(${METRICS[@]+"${METRICS[@]}"})  # Semgrep: don't phone home (Opengrep has no metrics)
 
 # Respect .semgrepignore automatically; also add sensible defaults if none exists
 if [ ! -f "$PROJECT_ROOT/.semgrepignore" ]; then
