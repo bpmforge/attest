@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **SAST silently did nothing under Opengrep** ([#14](https://github.com/bpmforge/attest/issues/14), [#13](https://github.com/bpmforge/attest/issues/13)). `scripts/scan/collect.sh` always passed `--metrics=off`, which Opengrep rejects, so the `semgrep` section became `status: "error"` with no findings whenever Opengrep was installed. The flag is now passed only to Semgrep (empty-array expansion is safe under `set -u` on macOS bash 3.2). `scripts/semgrep-full-audit.sh` had the same bug in its main scan and both rule-probe calls; fixed the same way. Verified against a real Opengrep 1.25.0.
+- **Bundled custom rules were invalid YAML.** `.semgrep/custom-rules/javascript-security.yml`, `go-security.yml` and `ruby-security.yml` had unquoted patterns containing `: ` (e.g. `{shell: true, ...}`), so loading them failed with "invalid configuration file" and the whole `semgrep-full-audit.sh` run errored for JS, Go and Ruby projects. Those patterns are now quoted; every file in `.semgrep/custom-rules/` loads cleanly in Opengrep 1.25.0.
+- **`RULEPACKS_DIR` was hashed but never scanned** (#13). `collect.sh` now adds `--config "$RULEPACKS_DIR"` (resolved against the caller's cwd) alongside `auto` and `.semgrep/`, records the sources in `semgrep.rule_sources`, and sets `semgrep.coverage_warning` with a stderr WARNING when only registry rules are available.
+- **A scanner error looked like a clean scan** (#13). The `collect.sh` totals line prints `ERROR` (and `skipped`) instead of `0`, marks `semgrep=N(registry-only)`, and adds a `DEGRADED:` token. `integration-review.mjs` logs `integration.scan.degraded`, tells each auditor that coverage is degraded and must be reported as an explicit gap, and writes a "Scanner coverage" line into the integration summary.
+
 ## [3.18.1] — 2026-11-30
 
 ### Changed

@@ -58,6 +58,21 @@ import { detectOpencodeMajor, opencodeRunSpec } from '../lib/opencode-cli.mjs';
 import { readVerdict } from '../lib/runtime-verdict.mjs';
 import { loadModelsConfig, resolveRole } from '../lib/model-tiers.mjs';
 
+// Degraded-coverage notes for a collect.sh JSON: scanners that errored, SAST that did not run,
+// and SAST that ran on registry rules only. An empty array means full coverage.
+function scanCoverage(file) {
+  let j;
+  try { j = JSON.parse(readFileSync(file, 'utf8')); } catch { return ['scan output unreadable — no scanner results'] }
+  const notes = [];
+  for (const [k, v] of Object.entries(j || {})) {
+    if (k === 'meta' || !v || typeof v !== 'object') continue;
+    if (v.status === 'error') notes.push(`${k}: ERROR (${String(v.error || 'scanner failed').split('\n').filter(Boolean).pop()?.slice(0, 200) || 'scanner failed'})`);
+  }
+  if (j?.semgrep?.status === 'skipped') notes.push(`semgrep: not installed — no SAST ran (${j.semgrep.install || 'install opengrep'})`);
+  if (j?.semgrep?.coverage_warning) notes.push(`semgrep: ${j.semgrep.coverage_warning}`);
+  return notes;
+}
+
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_SCRIPTS = resolve(SELF_DIR, '..');
 const args = process.argv.slice(2);
@@ -204,6 +219,7 @@ function main() {
   // 3. Deterministic scanners, once per DISTINCT base (most reviewers share one), feeding every spawned auditor.
   const spawned = plan.filter((p) => p.mode !== 'reused');
   const scanFor = new Map();
+  const coverageFor = new Map(); // scan JSON path -> [degraded-coverage notes]; empty = full coverage
   if (!NO_SCAN) {
     const collect = resolve(REPO_SCRIPTS, 'scan', 'collect.sh');
     if (existsSync(collect)) {
@@ -214,7 +230,12 @@ function main() {
           encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 20 * 60_000,
         });
         log('integration.scan', { base: base.slice(0, 12), exit: r.status, out, msg: (r.stderr || '').split('\n').filter(Boolean).slice(-3).join(' | ') });
-        if (existsSync(out)) scanFor.set(base, out);
+        if (existsSync(out)) {
+          scanFor.set(base, out);
+          const degraded = scanCoverage(out);
+          coverageFor.set(out, degraded);
+          if (degraded.length) log('integration.scan.degraded', { base: base.slice(0, 12), out, degraded });
+        }
       }
     }
   }
@@ -307,7 +328,12 @@ ${p.files.map((f) => `- ${f}`).join('\n')}
 ${scanJson ? `
 Deterministic scanner output is ALREADY collected at \`${scanJson.replace(ROOT + '/', '')}\` (semgrep, secrets,
 dependency audit, dead code, complexity). Read it — do not re-run those tools; spend your judgement on
-what the tools cannot see, and on triaging what they found.` : ''}
+what the tools cannot see, and on triaging what they found.${(coverageFor.get(scanJson) || []).length ? `
+
+SCANNER COVERAGE IS DEGRADED — a zero finding count below does NOT mean a clean scan:
+${coverageFor.get(scanJson).map((d) => `- ${d}`).join('\n')}
+State this in your report as an explicit coverage gap (not under a passed check), and review the affected
+areas by hand.` : ''}` : ''}
 ${priorPath ? `
 Prior report: ${priorPath}` : ''}
 
@@ -380,6 +406,11 @@ Do NOT edit the implementation. Do NOT run git write commands. You are reviewing
         `Base-SHA: ${baseSha}`,
         `Head-SHA: ${headSha}`,
         scanAll.length ? `Scanner output: ${scanAll.map((f) => `\`${f.replace(ROOT + '/', '')}\``).join(', ')}` : 'Scanner output: (skipped)',
+        ...(() => {
+          const notes = [...new Set(scanAll.flatMap((f) => coverageFor.get(f) || []))];
+          return notes.length ? ['', '**Scanner coverage: DEGRADED** — zero findings from these scanners does not mean clean:', ...notes.map((d) => `- ${d}`)]
+            : scanAll.length ? ['Scanner coverage: full'] : [];
+        })(),
         '',
         '| Reviewer | Document | Verdict | Scope |',
         '|---|---|---|---|',
