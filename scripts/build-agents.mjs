@@ -93,7 +93,7 @@ const CORE_EXCEPTIONS = {
   'sdlc-lead.md': { max: 32256, todo: 'TODO(C4): orchestrator — delegation, approval-gate and HANDOFF-authoring sections must stay in core; move protocol detail to cards/full' },
   'component-mapper.md': { max: 10752, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
   'entry-point-tracer.md': { max: 12032, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
-  'security-auditor.md': { max: 8704, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
+  'security-auditor.md': { max: 8960, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
   'sre-engineer.md': { max: 12544, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
   'test-engineer.md': { max: 12800, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },
   'ui-verifier.md': { max: 13568, todo: 'TODO(C4): shared mandatory blocks (HANDOFF intake 4 KB, loop prevention 1.1 KB, bounded-task + completion sections) alone approach the cap; shrink them to card pointers' },

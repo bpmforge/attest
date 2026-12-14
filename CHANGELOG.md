@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- **`js-custom.xss.html-string-attribute-interpolation` rule** ([#13](https://github.com/bpmforge/attest/issues/13)) in `.semgrep/custom-rules/javascript-security.yml`: flags `${...}` inside a quoted HTML attribute in a template string (HTML handed to a library that inserts it, e.g. diagram label callbacks), skipping known escapers/coercions. `confidence: LOW` — a candidate finder.
+- **security-auditor: coverage gaps are open items** (#13). In-scope code not read or verified, and any scanner shown as `ERROR` / `skipped` / `(registry-only)` / `DEGRADED:`, goes in an explicit **Coverage gaps** list, never as a note under a passed check. Final report and completion output carry it; deep mode adds a whole-tree HTML **sink inventory** (`docs/security/SINK_INVENTORY_<date>.md`). The agent's core cap moves 8704 → 8960 B so the rule reaches bounded sessions.
+
 ### Fixed
 - **SAST silently did nothing under Opengrep** ([#14](https://github.com/bpmforge/attest/issues/14), [#13](https://github.com/bpmforge/attest/issues/13)). `scripts/scan/collect.sh` always passed `--metrics=off`, which Opengrep rejects, so the `semgrep` section became `status: "error"` with no findings whenever Opengrep was installed. The flag is now passed only to Semgrep (empty-array expansion is safe under `set -u` on macOS bash 3.2). `scripts/semgrep-full-audit.sh` had the same bug in its main scan and both rule-probe calls; fixed the same way. Verified against a real Opengrep 1.25.0.
 - **Bundled custom rules were invalid YAML.** `.semgrep/custom-rules/javascript-security.yml`, `go-security.yml` and `ruby-security.yml` had unquoted patterns containing `: ` (e.g. `{shell: true, ...}`), so loading them failed with "invalid configuration file" and the whole `semgrep-full-audit.sh` run errored for JS, Go and Ruby projects. Those patterns are now quoted; every file in `.semgrep/custom-rules/` loads cleanly in Opengrep 1.25.0.

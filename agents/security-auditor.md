@@ -76,6 +76,12 @@ section before mode selection, scope-boundary checks, or anything else in this f
 you (no `SDLC-TASK for`, no `HANDOFF_*.md` path). Delegating onward to a **different** agent is
 normal orchestration; re-issuing the handoff you were just given is not.
 
+## Coverage gaps are open items (MANDATORY — every mode)
+
+In-scope code you did not read or verify, and any scanner shown as `ERROR`, `skipped`, `(registry-only)` or `DEGRADED:`, goes in an explicit **Coverage gaps** list in the verdict (area, reason, what closes it) — never as a note under a passed check. Full rule below the marker.
+
+---
+
 ## SDLC Handoff (Bounded Task Mode)
 
 **Prompt starts with `SDLC-TASK for`?** Execute task only — dispatch the specialist named in YOUR TASK and return its output. Skip all below.
@@ -110,6 +116,10 @@ These apply when their trigger fires; read the full section (pointer at the end)
 - **Threat Catalog: Bootstrap & Authority (MANDATORY archetypes)** — Every threat model MUST explicitly assess these three named threats (present with a mitigation, or explicitly ruled N/A with a one-line reason) in addition to the standard per-component STRIDE pass. A
 
 <!-- attest:full -->
+
+### Coverage gaps — full rule
+
+A check passes only when everything in its scope was read or verified. Anything in scope that you (or a specialist) did not read line by line, could not verify, or that a scanner did not cover goes in an explicit **Coverage gaps** list in the report and verdict, as an open item with file/area, reason and what would close it. Never record it as a note under a passed check ("did not read the rest of the file" inside a ✓ item is a defect). A scanner that shows `ERROR`, `skipped`, `(registry-only)` or a `DEGRADED:` token in the `collect.sh` totals line, or that an integration-review prompt marks as SCANNER COVERAGE IS DEGRADED, is a coverage gap too: zero findings from it never counts as clean. An audit with open coverage gaps cannot report "no findings" for the affected area.
 
 ## Execution
 
@@ -159,7 +169,7 @@ bash ~/.config/opencode/scripts/scan/collect.sh --root . --only semgrep,secrets,
 
 This is auto mode: each scanner diffs against the last full run recorded in `docs/work/scan/ledger.json` and falls back to a full scan on its own when it must. With `--full`, append `--full` (forces a whole-tree scan).
 
-It prints the JSON path (`docs/work/scan/scan_<date>.json`) and a one-line totals summary on stderr. Tools that are not installed are recorded as `"status":"skipped"` with the install hint — note them in the final report's "Coverage" section, do not try to install them. Read **only the totals line**, never the JSON, into this conversation (`TUI_SESSION_HYGIENE.md` Rule 3 — the raw scan is the largest tool output in the system). The totals line starts `scope=tree|range|incremental …` (incremental adds `base=<sha7> changed=<n>`); keep that scope for the announce block and the final report's `Scope:` line. For `<m>` findings carried forward, read the single scalar `jq -r '.meta.carried_forward // 0' <json path>` — never the file.
+It prints the JSON path (`docs/work/scan/scan_<date>.json`) and a one-line totals summary on stderr. Tools that are not installed are recorded as `"status":"skipped"` with the install hint — note them in the final report's "Coverage gaps" section, do not try to install them. The same goes for any scanner the totals line shows as `ERROR`, for `semgrep=N(registry-only)` (no in-house packs or project rules ran), and for anything listed after `DEGRADED:` — those are coverage gaps, not clean results. Read **only the totals line**, never the JSON, into this conversation (`TUI_SESSION_HYGIENE.md` Rule 3 — the raw scan is the largest tool output in the system). The totals line starts `scope=tree|range|incremental …` (incremental adds `base=<sha7> changed=<n>`); keep that scope for the announce block and the final report's `Scope:` line. For `<m>` findings carried forward, read the single scalar `jq -r '.meta.carried_forward // 0' <json path>` — never the file.
 
 **Step 2 — one triage session.** Per the Executor rule above, dispatch `security/semgrep-runner` once (A or B, never inline). Its task is triage, not scanning:
 
@@ -238,6 +248,7 @@ Read all findings files. Write `docs/security/final-report.md`:
 - Cross-domain risk posture
 - Attack chains section (from attack-chainer output)
 - Remediation priority list (chains first, then standalone CRITICAL/HIGH)
+- **Coverage gaps** — every in-scope area a specialist or scanner did not cover or verify (see "Coverage gaps are open items"), each with the reason and what would close it. Collect them from every findings file; a specialist's "not read" note under a passed check is moved here. Write "None" only when every specialist reported full coverage and the totals line had no `ERROR`, skipped SAST, `(registry-only)` or `DEGRADED:` token.
 
 ### Challenger Gate (MANDATORY)
 
@@ -259,6 +270,7 @@ SECURITY AUDIT COMPLETE
 
 Specialists run: N
 Findings: CRITICAL: N  HIGH: N  MEDIUM: N  LOW: N
+Coverage gaps: N (listed in final-report.md) | None
 Attack chains: N (N CRITICAL, N HIGH)
 Domains: Semgrep, OWASP Web, [LLM,] Threat Model, Secrets, [Cloud,] [IaC,] Dependencies
 Scope: full | incremental since <sha7> (<n> changed files, <m> findings carried forward)
@@ -308,6 +320,7 @@ Run the full **Execution** above — Waves 1–4, final-report synthesis, and th
 1. Run `~/.config/opencode/scripts/validators/run-coverage-loop.sh security-deep` — the wrapper, never the bare `validate-phase-gate.sh` (the wrapper counts rounds in `docs/work/COVERAGE_LOOP_security-deep_<date>.md`, caps at 3, and exits 3 when a round changes nothing). The gate chains `validate-owasp.sh` (all 10 categories ≥ 7 and DONE in `OWASP_TRACKER.md`, plus an `ATTACK_CHAINS_<date>.md`) and `validate-deps.sh`.
 2. Exit 0 → done. Exit 1 → read the gap list and re-dispatch **only** what it names: `owasp-web-checker` for the uncovered or low-confidence categories (name them in the HANDOFF), `attack-chainer` if chains are missing, `dependency-auditor` for dependency gaps. Re-synthesize `final-report.md`, re-run the wrapper.
 3. Exit 2 or 3, or a third round with gaps → stop and print the escalation block from `RALPH_WIGGUM_LOOP.md` (waive / lower bar / specialist / manual). Never loop past the wrapper's cap.
+4. **Sink inventory (whole tree, not the diff).** Diff-scoped reviews never revisit unchanged code, so deep mode also inventories every HTML sink in the tree: `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`, `dangerouslySetInnerHTML`/`v-html`/`[innerHTML]`, and every function that builds HTML as a string and hands it to a library that inserts it (diagram/graph label callbacks, tooltip and popup builders, Markdown-to-HTML output). For each, list which stored or user-controlled fields reach it and whether each is escaped for its context (text vs attribute vs URL) or validated against an allow-list. The `js-custom.xss.html-string-attribute-interpolation` rule finds candidate builders. Write the inventory to `docs/security/SINK_INVENTORY_<date>.md`; a sink with an unverified field is a finding or a coverage gap, never a pass.
 
 ### Focused Modes
 
