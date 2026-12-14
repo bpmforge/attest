@@ -458,6 +458,7 @@ semgrep scan \
   --config ~/.semgrep/rules/gitlab/go \
   --config .semgrep/project-rules \
   --metrics=off --json -o docs/security/semgrep-results.json .
+# --metrics=off is Semgrep-only: Opengrep rejects the flag (and sends no metrics)
 ```
 
 Expect duplicate findings across packs — same issue caught by multiple rules.

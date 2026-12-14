@@ -100,6 +100,7 @@ import {
 } from "./test-gate-output-contract.ts";
 import { testConductorSuite } from "./test-conductor-suite.ts";
 import { testCollectIncremental } from "./test-collect-incremental.ts";
+import { testSastTools } from "./test-sast-tools.ts";
 import { testTestImpact } from "./test-test-impact.ts";
 import { testIntegrationReview } from "./test-integration-review.ts";
 import { testLocalOnlyGit } from "./test-local-only-git.ts";
@@ -813,6 +814,10 @@ testConductorSuite(root, ok, fail);
 // WP-A1 — collect.sh ledger + incremental (auto/diff) merge, tmp git fixtures with tool stubs.
 console.log("\n[Pass 54] collect.sh incremental scan ledger");
 await testCollectIncremental(root, ok, fail);
+
+// semgrep-scan / semgrep-rule tool bodies: argv not shell ($METAVARS intact), no --metrics for Opengrep.
+console.log("\n[Pass 67] SAST tools run the engine without a shell");
+await testSastTools(root, ok, fail);
 
 // WP-A5 — integration-review watermark + delta re-review, release refuses Scope: delta.
 console.log("\n[Pass 55] integration review watermark and delta scope");
